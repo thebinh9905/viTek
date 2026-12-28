@@ -13,10 +13,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  package:
-    name: Version, Engine/Session tests, benchmarks and site parity
+  site:
+    name: Version format, Cask sync & website playground
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Version format and Cask sync
+        run: scripts/version.sh check
+      - name: Website playground tests
+        run: node --test scripts/test_site.mjs
+
+  # One job on purpose: GitHub cancels macOS jobs that get no runner within ~15 minutes, so every
+  # extra macos-26 job is another chance for the whole run to fail before any step starts.
+  macos:
+    name: macOS & iOS (engine, input method, app, KeyboardLab)
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - name: Toolchain
@@ -24,23 +40,88 @@ jobs:
           swift --version
           xcodebuild -version
           node --version
+      - name: Install XcodeGen
+        run: brew install xcodegen
       - name: Version format and Cask sync
+        if: ${{ !cancelled() }}
         run: scripts/version.sh check
       - name: Website engine data & vectors match Swift engine
+        if: ${{ !cancelled() }}
         run: |
           python3 -I scripts/generate_site_data.py --check
           node --test scripts/test_site.mjs
       - name: Test (warnings as errors)
+        if: ${{ !cancelled() }}
         run: swift test -Xswiftc -warnings-as-errors
       - name: Golden spec & C11 ABI parity
+        if: ${{ !cancelled() }}
         run: |
           swift run vitek-spec --check spec/test-vectors.json
           swift run vitek-spec --verify spec/test-vectors.json
           scripts/verify_c_abi.sh
       - name: Quality evaluation (vitek-eval)
+        if: ${{ !cancelled() }}
         run: swift run -c release vitek-eval
       - name: Keystroke CPU-time budget gate (vitek-bench)
+        if: ${{ !cancelled() }}
         run: swift run -c release vitek-bench
+      - name: Generate project
+        if: ${{ !cancelled() }}
+        run: xcodegen generate --spec Apps/macOS/project.yml
+      - name: Build (warnings are errors)
+        if: ${{ !cancelled() }}
+        run: |
+          xcodebuild -project Apps/macOS/viTek.xcodeproj -scheme viTekInstaller \
+            -configuration Debug \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES build
+      - name: Check installer payload, icons and per-user install/update
+        if: ${{ !cancelled() }}
+        run: |
+          swiftc -swift-version 6 -warnings-as-errors Apps/macOS/Installer/Installation.swift Apps/Shared/Settings/InputMethodConnection.swift Tests/InstallerSmoke/Check.swift -o "$RUNNER_TEMP/installer-smoke"
+          "$RUNNER_TEMP/installer-smoke" build/DerivedData/Build/Products/Debug/viTekInstaller.app
+      - name: Run wired macOS compatibility QA checks
+        if: ${{ !cancelled() }}
+        run: scripts/run_macos_compatibility_checks.sh
+      - name: Verify website playground in real Chrome browser
+        if: ${{ !cancelled() }}
+        run: node scripts/verify_site_browser.mjs
+      - name: Generate iOS project
+        if: ${{ !cancelled() }}
+        run: xcodegen generate --spec Apps/iOS/project.yml
+      - name: Build iOS Simulator & UI tests (warnings are errors)
+        if: ${{ !cancelled() }}
+        run: |
+          xcodebuild -project Apps/iOS/viTekMobile.xcodeproj -scheme viTekMobile -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/DerivedData-iOS \
+            CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES build-for-testing
+      - name: Execute iOS UI tests (viTekMobileUITests) on an available iPhone Simulator
+        if: ${{ !cancelled() }}
+        run: |
+          sim_id="$(python3 - <<'PY'
+          import json, subprocess
+          data = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json'], text=True))['devices']
+          for runtime in sorted(data.keys(), reverse=True):
+              if '.iOS-' not in runtime:
+                  continue
+              for dev in data[runtime]:
+                  if 'iPhone' in dev.get('name', ''):
+                      print(dev['udid'])
+                      raise SystemExit(0)
+          raise SystemExit('No available iPhone Simulator found')
+          PY
+          )"
+          xcrun simctl boot "$sim_id" 2>/dev/null || true
+          xcrun simctl bootstatus "$sim_id" -b
+          xcodebuild -project Apps/iOS/viTekMobile.xcodeproj -scheme viTekMobile -configuration Debug \
+            -destination "platform=iOS Simulator,id=$sim_id" \
+            -derivedDataPath build/DerivedData-iOS \
+            CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES \
+            test -only-testing:viTekMobileUITests
+      - name: Run KeyboardLab software keyboard UI tests
+        if: ${{ !cancelled() }}
+        run: scripts/run_keyboard_lab.sh
 
   linux-core:
     name: Linux Swift 6 core, C ABI & golden spec parity
@@ -152,78 +233,3 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run Android JNI smoke test on JDK
         run: scripts/verify_android_jni.sh
-
-  app:
-    name: macOS input method build, installer smoke & QA checks
-    runs-on: macos-26
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate project
-        run: xcodegen generate --spec Apps/macOS/project.yml
-      - name: Build (warnings are errors)
-        run: |
-          xcodebuild -project Apps/macOS/viTek.xcodeproj -scheme viTekInstaller \
-            -configuration Debug \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES build
-      - name: Check installer payload, icons and per-user install/update
-        run: |
-          swiftc -swift-version 6 -warnings-as-errors Apps/macOS/Installer/Installation.swift Apps/Shared/Settings/InputMethodConnection.swift Tests/InstallerSmoke/Check.swift -o "$RUNNER_TEMP/installer-smoke"
-          "$RUNNER_TEMP/installer-smoke" build/DerivedData/Build/Products/Debug/viTekInstaller.app
-      - name: Run wired macOS compatibility QA checks
-        run: scripts/run_macos_compatibility_checks.sh
-      - name: Verify website playground in real Chrome browser
-        run: node scripts/verify_site_browser.mjs
-
-  ios:
-    name: iOS app, keyboard extension, widget and UI tests
-    runs-on: macos-26
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate iOS project
-        run: xcodegen generate --spec Apps/iOS/project.yml
-      - name: Build iOS Simulator & UI tests (warnings are errors)
-        run: |
-          xcodebuild -project Apps/iOS/viTekMobile.xcodeproj -scheme viTekMobile -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build/DerivedData-iOS \
-            CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES build-for-testing
-      - name: Execute iOS UI tests (viTekMobileUITests) on an available iPhone Simulator
-        run: |
-          sim_id="$(python3 - <<'PY'
-          import json, subprocess
-          data = json.loads(subprocess.check_output(['xcrun', 'simctl', 'list', 'devices', 'available', '--json'], text=True))['devices']
-          for runtime in sorted(data.keys(), reverse=True):
-              if '.iOS-' not in runtime:
-                  continue
-              for dev in data[runtime]:
-                  if 'iPhone' in dev.get('name', ''):
-                      print(dev['udid'])
-                      raise SystemExit(0)
-          raise SystemExit('No available iPhone Simulator found')
-          PY
-          )"
-          xcrun simctl boot "$sim_id" 2>/dev/null || true
-          xcrun simctl bootstatus "$sim_id" -b
-          xcodebuild -project Apps/iOS/viTekMobile.xcodeproj -scheme viTekMobile -configuration Debug \
-            -destination "platform=iOS Simulator,id=$sim_id" \
-            -derivedDataPath build/DerivedData-iOS \
-            CODE_SIGNING_ALLOWED=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES \
-            test -only-testing:viTekMobileUITests
-
-  keyboard-lab:
-    name: KeyboardLab software keyboard UI tests (isolated Simulator)
-    runs-on: macos-26
-    timeout-minutes: 35
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Run KeyboardLab software keyboard UI tests
-        run: scripts/run_keyboard_lab.sh

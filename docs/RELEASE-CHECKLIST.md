@@ -11,7 +11,7 @@ scripts/check_release_readiness.sh
 Đảm bảo:
 - `VERSION` khớp đồng bộ cả **10 tệp**: `VERSION`, `Apps/macOS/Config/Version.xcconfig`, `Apps/iOS/Config/Version.xcconfig`, `Casks/vitek.rb`, `Sources/CVitekCore/VitekCoreABI.swift`, `Apps/linux/packaging/arch/PKGBUILD`, `Apps/linux/packaging/nix/default.nix`, `Apps/windows/packaging/winget/thebinh9905.viTek.yaml`, `Apps/windows/packaging/scoop/vitek.json`, `Apps/android/fdroid/io.github.thebinh9905.vitek.yml`.
 - `CHANGELOG.md` có mục tương ứng cho phiên bản mới.
-- Toàn bộ `ci.yml` (**11/11 job**) xanh trên `main`.
+- Toàn bộ `ci.yml` (**9/9 job**) xanh trên `main`.
 
 ## 2. Cấu hình GitHub Actions Secrets
 

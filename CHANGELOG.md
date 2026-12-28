@@ -27,6 +27,6 @@ Bản phát hành khởi đầu sạch trên kho mã nguồn **`thebinh9905/viTe
 - **Sao lưu & đồng bộ mã hoá đầu cuối E2EE:** `.vitekbackup` v1 tombstone-safe & **`.viteksync` v1 (`PBKDF2-HMAC-SHA256` 210.000 vòng + `ChaCha20-Poly1305` AEAD, 0 thư viện ngoài)** đồng nhất từng byte giữa Swift và Rust (`vitek_backup_encrypt` / `vitek_backup_decrypt`), hỗ trợ đồng bộ thư mục & WebDAV HTTPS trên CLI và cả 5 OS (Android qua SAF, giữ nguyên 0 quyền `INTERNET`).
 
 ### Tự động hoá CI/CD & Phát hành
-- **CI (`.github/workflows/ci.yml`):** **11 job** phủ Swift macOS, iOS Simulator, Linux Swift 6, Rust (Ubuntu/Windows), `fcitx5-vitek`, `ibus-vitek`, `vitek-tsf`, Android JNI và Web Playground.
+- **CI (`.github/workflows/ci.yml`):** **9 job** phủ Swift macOS, iOS Simulator, Linux Swift 6, Rust (Ubuntu/Windows), `fcitx5-vitek`, `ibus-vitek`, `vitek-tsf`, Android JNI và Web Playground.
 - **Release CD (`.github/workflows/release.yml`):** **5 job** đóng gói tự động macOS `.dmg` + Cask, Linux `fcitx5-vitek` & `ibus-vitek` `.tar.gz`, Windows TSF `.zip` và Android đa ABI `.apk` kèm `SHA256SUMS.txt`.
 - **Quản trị phiên bản:** `scripts/version.sh` đồng bộ tự động **10 tệp** phiên bản & manifest; `scripts/check_release_readiness.sh` và [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md).
