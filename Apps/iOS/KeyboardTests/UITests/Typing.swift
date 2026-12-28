@@ -105,8 +105,18 @@ import XCTest
         keys("v", "i", "e", "e", "t", "j")
         expect(first, "việt")
         tools.tap()
+        // The menu has more items than fit above the keyboard, so scroll it like a user would.
+        let firstItem = app.buttons["Hoàn thiện câu tiếng Việt"]
+        XCTAssertTrue(firstItem.waitForExistence(timeout: 4), "Text Tools menu must open")
+        // Fixed screen point: the first item itself scrolls out of view.
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: firstItem.frame.midX, dy: firstItem.frame.midY))
+        let above = start.withOffset(CGVector(dx: 0, dy: -100))
         let strip = app.buttons["Bỏ dấu tiếng Việt"]
-        XCTAssertTrue(strip.waitForExistence(timeout: 4), "Strip-accents action must appear in Text Tools menu")
+        for _ in 0..<10 where !(strip.exists && strip.isHittable) {
+            start.press(forDuration: 0.05, thenDragTo: above, withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(strip.exists && strip.isHittable, "Strip-accents action must be reachable in Text Tools menu")
         strip.tap()
         expect(first, "viet")
     }

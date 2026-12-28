@@ -231,7 +231,24 @@ private enum SymbolCache {
 
 // MARK: - Keyboard View Controller
 
+/// Forwards the globe key to `handleInputModeList` from its own target object. On iOS 27,
+/// `removeTarget(_:action:for: .allTouchEvents)` also drops the target's other touch actions,
+/// so pooled keys must never add or remove this action with the controller itself as target.
+@MainActor private final class InputModeListTarget: NSObject {
+    private weak var controller: UIInputViewController?
+
+    init(controller: UIInputViewController) {
+        self.controller = controller
+    }
+
+    @objc func handle(from view: UIView, with event: UIEvent) {
+        controller?.handleInputModeList(from: view, with: event)
+    }
+}
+
 final class KeyboardViewController: UIInputViewController {
+    private lazy var inputModeListTarget = InputModeListTarget(controller: self)
+
     private enum ShiftState { case off, once, locked }
     private enum LayoutPage { case letters, numbers, symbols, emoji, clipboard }
 
@@ -1143,9 +1160,9 @@ final class KeyboardViewController: UIInputViewController {
             btn.accessibilityIdentifier = spec.accID
 
             // Configure globe target if needed
-            btn.removeTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
+            btn.removeTarget(inputModeListTarget, action: #selector(InputModeListTarget.handle(from:with:)), for: .allTouchEvents)
             if case .globe = spec.action {
-                btn.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
+                btn.addTarget(inputModeListTarget, action: #selector(InputModeListTarget.handle(from:with:)), for: .allTouchEvents)
             }
 
             // Enable pan gesture ONLY on spacebar keys
