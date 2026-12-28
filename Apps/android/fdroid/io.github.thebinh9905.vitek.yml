@@ -1,0 +1,25 @@
+Categories:
+  - Writing
+License: MIT
+AuthorName: viTek Contributors
+SourceCode: https://github.com/thebinh9905/viTek
+IssueTracker: https://github.com/thebinh9905/viTek/issues
+
+AutoName: viTek Keyboard
+Description: |-
+  100% offline Vietnamese input method (Telex/VNI) powered by a zero-dependency
+  Rust core (`CoreRust/vitek-core`) with zero INTERNET permission and no GMS.
+
+RepoType: git
+Repo: https://github.com/thebinh9905/viTek.git
+
+Builds:
+  - versionName: 20261228.1.1
+    versionCode: 1
+    commit: 20261228.1.001
+    subdir: Apps/android/app
+    gradle:
+      - yes
+    prebuild:
+      - bash ../scripts/build_rust_android.sh
+    ndk: 27.2.12479018
