@@ -1,5 +1,6 @@
 name: viTekMobile
 options:
+  developmentLanguage: vi
   deploymentTarget:
     iOS: "26.0"
 configFiles:
