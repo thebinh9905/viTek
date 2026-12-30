@@ -18,7 +18,7 @@ class KeyboardPalette(context: Context) {
     val onKey = s.onSurface.toArgb()
     val hint = s.onSurfaceVariant.toArgb()
     val modifier = s.secondaryContainer.toArgb()
-    val onModifier = s.onSecondaryContainer.toArgb()
+    val onModifier = (if (dark) s.onSecondaryContainer else s.primary).toArgb()
     val primary = s.primary.toArgb()
     val onPrimary = s.onPrimary.toArgb()
     val card = (if (dark) s.surfaceContainerHigh else s.surfaceContainerLowest).toArgb()

@@ -83,7 +83,7 @@ class KeyPlaneView(
         setTextColor(palette.onKey)
         background = GradientDrawable().apply {
             setColor(palette.preview)
-            cornerRadius = 16 * density
+            cornerRadius = 28 * density
         }
         elevation = 3 * density
     }
@@ -135,8 +135,8 @@ class KeyPlaneView(
     fun preferredHeight(): Int {
         val screen = resources.displayMetrics
         val landscape = screen.widthPixels > screen.heightPixels
-        // 56dp per row on phones. In landscape keep at least half of the screen for the app.
-        val rowHeight = if (landscape) min(56f, screen.heightPixels / density * 0.5f / ROWS) else 56f
+        // 60dp per row on phones, matching Gboard screenshots. In landscape keep at least half of the screen for the app.
+        val rowHeight = if (landscape) min(60f, screen.heightPixels / density * 0.5f / ROWS) else 60f
         return ((rowHeight * ROWS + PAD_TOP + PAD_BOTTOM) * density).toInt()
     }
 
@@ -184,20 +184,12 @@ class KeyPlaneView(
     override fun onDraw(canvas: Canvas) {
         val pressed = router.currentHighlights()
         for (k in keys) {
-            val shiftOn = k.spec.id == KeyIds.SHIFT && shift != Shift.OFF
-            val container = when {
-                k.spec.role == KeyRole.ENTER || shiftOn -> palette.primary
-                k.spec.role == KeyRole.MODIFIER -> palette.modifier
-                else -> palette.key
-            }
-            val content = when {
-                k.spec.role == KeyRole.ENTER || shiftOn -> palette.onPrimary
-                k.spec.role == KeyRole.MODIFIER -> palette.onModifier
-                else -> palette.onKey
-            }
+            val tonal = k.spec.role == KeyRole.MODIFIER
+            val container = if (tonal) palette.modifier else palette.key
+            val content = if (tonal) palette.onModifier else palette.onKey
             fill.color = if (k.spec.id in pressed) palette.pressed(container, content) else container
-            // Letters use a small corner; wide function keys are full pills.
-            val radius = if (k.spec.role == KeyRole.LETTER) 8 * density else (k.bottom - k.top) / 2
+            // Every key is a full pill, as in Gboard's Material 3 Expressive keys.
+            val radius = min(k.bottom - k.top, k.right - k.left) / 2
             canvas.drawRoundRect(k.left, k.top, k.right, k.bottom, radius, radius, fill)
 
             val cx = (k.left + k.right) / 2
@@ -213,13 +205,13 @@ class KeyPlaneView(
             text.textSize = density * when {
                 k.spec.role == KeyRole.SPACE -> 14f
                 label.length > 1 -> 15f
-                else -> 23f
+                else -> 24f
             }
             canvas.drawText(label, cx, cy - (text.descent() + text.ascent()) / 2f, text)
             k.spec.alt?.let {
                 text.color = palette.hint
-                text.textSize = 11f * density
-                canvas.drawText(it, k.right - 7 * density, k.top + 13 * density, text)
+                text.textSize = 10f * density
+                canvas.drawText(it, k.right - 10 * density, k.top + 13 * density, text)
             }
         }
     }

@@ -42,6 +42,9 @@ data class PanelState(
 
     /** True once a request was made, so the card replaces the source choice. */
     val hasResult get() = busy || hasAnswer || canRetry
+
+    /** The writing tools are laid out as a grid where the keys were. */
+    val showsTools get() = !typing && !hasResult && setupMessage == null
 }
 
 /**
@@ -56,6 +59,7 @@ class GeminiPanelView(
 ) : LinearLayout(context) {
     interface Listener {
         fun onOpen()
+        fun onOpenTools()
         fun onClose()
         fun onOpenSettings()
         fun onAddImage()
@@ -90,6 +94,7 @@ class GeminiPanelView(
     private val newQuestion = iconButton(R.drawable.ic_chat_add_on, "Hỏi mới") { listener.onNewQuestion() }
     private val actionRow = chipRow()
     private val actionScroll = scroller(actionRow)
+    private val tools = ScrollView(context).apply { addView(toolGrid()) }
     private val notice = label("", 13f, regular, palette.hint).apply { setPadding(dp(20), dp(2), dp(20), dp(6)) }
 
     private val card = LinearLayout(context).apply {
@@ -149,16 +154,15 @@ class GeminiPanelView(
     private fun buildToolbar() {
         fun add(view: View) = toolbar.addView(view, LayoutParams(0, dp(48), 1f))
         val gemini = iconButton(R.drawable.ic_auto_awesome, "Hỏi Gemini") { listener.onOpen() }
-        gemini.background = InsetDrawable(
-            ripple(shape(palette.modifier, 20f), palette.onModifier), dp(2), dp(5), dp(2), dp(5)
-        )
+        gemini.background = InsetDrawable(ripple(shape(palette.modifier, 20f), palette.onModifier), dp(4))
         gemini.imageTintList = ColorStateList.valueOf(palette.onModifier)
-        add(gemini)
-        for (a in listOf(GeminiAction.FIX, GeminiAction.REWRITE, GeminiAction.TO_ENGLISH, GeminiAction.REPLY)) {
+        toolbar.addView(gemini, square(48))
+        add(iconButton(R.drawable.ic_edit_note, "Công cụ viết") { listener.onOpenTools() })
+        for (a in listOf(GeminiAction.FIX, GeminiAction.TO_ENGLISH, GeminiAction.REPLY)) {
             add(iconButton(a.icon, a.label) { listener.onAction(a) })
         }
         add(iconButton(R.drawable.ic_add_photo_alternate, "Hỏi về một ảnh") { listener.onAddImage() })
-        add(iconButton(R.drawable.ic_settings, "Cài đặt viTek") { listener.onOpenSettings() })
+        add(iconButton(R.drawable.ic_settings_fill1, "Cài đặt viTek") { listener.onOpenSettings() })
         toolbar.addView(undo, LayoutParams(WRAP_CONTENT, dp(48)))
         addView(toolbar, LayoutParams(MATCH_PARENT, dp(48)))
     }
@@ -174,6 +178,7 @@ class GeminiPanelView(
         header.addView(newQuestion, square(48))
         panel.addView(header, LayoutParams(MATCH_PARENT, dp(48)))
         panel.addView(actionScroll, LayoutParams(MATCH_PARENT, dp(44)))
+        panel.addView(tools, LayoutParams(MATCH_PARENT, 0, 1f))
 
         card.addView(progress, LayoutParams(MATCH_PARENT, dp(4)))
         card.addView(answerScroll, LayoutParams(MATCH_PARENT, 0, 1f))
@@ -217,12 +222,13 @@ class GeminiPanelView(
         toolbar.show(!s.open)
         undo.show(s.canUndo)
         panel.show(s.open)
+        prompt.showsCaret = s.typing
         prompt.capturing = s.open && ready
         if (!s.open) return
 
         // Reading mode fills the space of the keys, so the keyboard does not change height.
         val height = when {
-            !ready || !s.hasResult -> WRAP_CONTENT
+            !ready || (s.typing && !s.hasResult) -> WRAP_CONTENT
             s.typing -> dp(COLLAPSED_DP + 132)
             else -> keysHeight + dp(COLLAPSED_DP)
         }
@@ -235,7 +241,8 @@ class GeminiPanelView(
         title.show(!ready || s.hasResult)
         sourceScroll.show(ready && !s.hasResult)
         newQuestion.show(ready && s.hasResult)
-        actionScroll.show(ready)
+        actionScroll.show(ready && !s.showsTools)
+        tools.show(s.showsTools)
         promptBox.show(ready)
         renderSources(s)
         renderActions(s)
@@ -283,6 +290,31 @@ class GeminiPanelView(
         insert.show(s.hasAnswer && s.canReplace)
         insertFilled.show(s.hasAnswer && !s.canReplace)
         use.show(s.canReplace)
+    }
+
+    /** Two columns of icon-and-label pills, like Gboard's Material 3 Expressive shortcuts page. */
+    private fun toolGrid() = LinearLayout(context).apply {
+        orientation = VERTICAL
+        setPadding(dp(8), 0, dp(8), 0)
+        for (pair in GeminiAction.entries.chunked(2)) {
+            val line = LinearLayout(context)
+            for (a in pair) {
+                val item = label(a.label, 16f, regular, palette.onKey).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    maxLines = 1
+                    background = ripple(shape(palette.key, 24f), palette.onKey, 24f)
+                    val glyph = context.getDrawable(a.icon)!!.mutate()
+                    glyph.setBounds(0, 0, dp(24), dp(24))
+                    glyph.setTint(palette.primary)
+                    setCompoundDrawables(glyph, null, null, null)
+                    compoundDrawablePadding = dp(12)
+                    setPadding(dp(18), 0, dp(12), 0)
+                    setOnClickListener { listener.onAction(a) }
+                }
+                line.addView(item, LayoutParams(0, dp(48), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            }
+            addView(line)
+        }
     }
 
     // Material 3 building blocks

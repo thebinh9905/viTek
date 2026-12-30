@@ -20,6 +20,9 @@ import android.widget.EditText
 class PromptField(context: Context, caretColor: Int) : EditText(context) {
     private val caret = Paint().apply { color = caretColor }
 
+    /** False while the keys are hidden, when a caret would suggest that typing is possible. */
+    var showsCaret = true
+
     var capturing = false
         set(value) {
             field = value
@@ -68,7 +71,7 @@ class PromptField(context: Context, caretColor: Int) : EditText(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val l = layout ?: return
-        if (!capturing) return
+        if (!capturing || !showsCaret) return
         val at = selectionEnd.coerceIn(0, text.length)
         val line = l.getLineForOffset(at)
         val x = totalPaddingLeft + l.getPrimaryHorizontal(at)

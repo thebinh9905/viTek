@@ -129,6 +129,11 @@ class GeminiKeyboard(
         refresh()
     }
 
+    override fun onOpenTools() {
+        onOpen()
+        update { copy(typing = false) }
+    }
+
     override fun onClose() = close()
 
     override fun onOpenSettings() {

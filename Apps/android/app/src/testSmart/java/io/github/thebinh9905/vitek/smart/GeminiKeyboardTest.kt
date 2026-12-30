@@ -129,6 +129,12 @@ class GeminiKeyboardTest {
         visible().first { it.name == label }.performClick()
     }
 
+    /** Opens the writing tools page first, as "Viết lại" is not on the toolbar. */
+    private fun tapTool(label: String) {
+        tap("Công cụ viết")
+        tap(label)
+    }
+
     private fun await(done: () -> Boolean) {
         repeat(200) {
             shadowOf(Looper.getMainLooper()).idle()
@@ -183,7 +189,7 @@ class GeminiKeyboardTest {
     @Test
     fun wholeFieldIsUsedWhenNothingIsSelected() {
         field.set("toi di hoc")
-        tap("Viết lại")
+        tapTool("Viết lại")
         assertTrue(sent().userText.contains("toi di hoc"))
         await { shows("Dùng bản này") }
         tap("Dùng bản này")
@@ -193,7 +199,7 @@ class GeminiKeyboardTest {
     @Test
     fun replaceRefusesWhenTheFieldChanged() {
         field.set("toi di hoc")
-        tap("Viết lại")
+        tapTool("Viết lại")
         await { shows("Dùng bản này") }
         field.set("nội dung khác")
         tap("Dùng bản này")
@@ -213,7 +219,7 @@ class GeminiKeyboardTest {
     @Test
     fun followUpSendsTheDraftAndTheRequest() {
         field.set("toi di hoc")
-        tap("Viết lại")
+        tapTool("Viết lại")
         sent()
         await { shows("Chèn") }
         type("ngawns hown")
@@ -231,7 +237,7 @@ class GeminiKeyboardTest {
             throw GeminiException("Lỗi mạng")
         }
         field.set("abc")
-        tap("Viết lại")
+        tapTool("Viết lại")
         await { shows("Lỗi mạng") }
         assertFalse(shows("nửa câu"))
         assertFalse(shows("Chèn"))
@@ -254,7 +260,7 @@ class GeminiKeyboardTest {
     fun movingToAPasswordFieldStopsCapturingAndDropsTheAnswer() {
         reply = { _, out -> Thread.sleep(150); out("trễ") }
         field.set("abc")
-        tap("Viết lại")
+        tapTool("Viết lại")
         sent()
         start(id = 2, type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         assertNull(smart.captureConnection)
@@ -334,7 +340,7 @@ class GeminiKeyboardTest {
     @Test
     fun anotherStyleReusesTheOriginalText() {
         field.set("toi di hoc")
-        tap("Viết lại")
+        tapTool("Viết lại")
         sent()
         await { shows("Dùng bản này") }
         tap("Trang trọng")
@@ -347,7 +353,7 @@ class GeminiKeyboardTest {
     fun resultTakesThePlaceOfTheKeysUntilThePromptIsTapped() {
         val keys = visible().first { it is KeyPlaneView }
         field.set("abc")
-        tap("Viết lại")
+        tapTool("Viết lại")
         await { shows("Dùng bản này") }
         assertEquals(View.GONE, keys.visibility)
         visible().first { it is PromptField }.performClick()

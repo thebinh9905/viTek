@@ -78,6 +78,8 @@ class ScreenshotTest(private val mode: String) {
         save(root, "2-ask")
         find(root, "Đóng Gemini")!!.performClick()
         field.set("chi lan oi em gui bao gia moi, xem roi tra loi truoc thu 6 nha")
+        find(root, "Công cụ viết")!!.performClick()
+        save(root, "2-tools")
         find(root, "Viết lại")!!.performClick()
         repeat(100) { shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(5) }
         save(root, "3-result")

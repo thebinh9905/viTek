@@ -12,7 +12,7 @@ Hai bản không dùng GMS/Firebase, cài song song được, và việc gõ ti�
 
 ## Gemini trong viTek Smart
 1. Mở viTek Smart, thẻ *Cài đặt*, bật **Dùng Gemini trên bàn phím** và dán khóa từ [Google AI Studio](https://aistudio.google.com/apikey).
-2. Trên bàn phím, bấm biểu tượng Gemini ở đầu thanh công cụ để gõ câu hỏi, hoặc bấm thẳng một việc: sửa lỗi, viết lại, đổi giọng, rút gọn, dịch, tóm tắt, soạn trả lời, trích dữ liệu.
+2. Trên bàn phím, bấm biểu tượng Gemini ở đầu thanh công cụ để gõ câu hỏi, hoặc mở **Công cụ viết** để chọn một việc: sửa lỗi, viết lại, đổi giọng, rút gọn, dịch, tóm tắt, soạn trả lời, trích dữ liệu.
 3. Nguồn nội dung: đoạn chọn, cả ô nhập, clipboard, một ảnh, hoặc nội dung chia sẻ từ ứng dụng khác qua *Gửi tới bàn phím viTek*.
 4. Xem kết quả rồi bấm **Dùng bản này** (thay bản gốc, có **Hoàn tác**), **Chèn** hoặc sao chép. Chọn kiểu khác hoặc gõ yêu cầu để chỉnh tiếp. viTek không tự chèn, và không thay thế nếu văn bản gốc đã đổi.
 
