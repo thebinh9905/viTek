@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.thebinh9905.vitek.core.VitekCoreBridge
+import io.github.thebinh9905.vitek.smart.Edition
 
 /**
  * Minimal 2-tab Material 3 Expressive companion app matching iOS ViTekApp (Bàn phím & Cài đặt).
@@ -87,6 +88,7 @@ private fun ViTekHomeScreen() {
             if (tab == 0) {
                 KeyboardTab()
             } else {
+                Edition.SettingsSection()
                 SettingsTab()
             }
         }
@@ -99,7 +101,7 @@ private fun KeyboardTab() {
     var sampleText by remember { mutableStateOf("") }
     Text("viTek Keyboard", style = MaterialTheme.typography.headlineMedium)
     Text(
-        "100% offline • Không xin quyền INTERNET • Hỗ trợ 16 KB memory page",
+        Edition.TAGLINE,
         style = MaterialTheme.typography.bodyMedium
     )
     Button(

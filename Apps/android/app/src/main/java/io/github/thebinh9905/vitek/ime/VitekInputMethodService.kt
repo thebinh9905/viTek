@@ -4,16 +4,20 @@ import android.inputmethodservice.InputMethodService
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import android.widget.LinearLayout
 import io.github.thebinh9905.vitek.core.InputConnectionAdapter
 import io.github.thebinh9905.vitek.core.VitekCoreBridge
+import io.github.thebinh9905.vitek.smart.Edition
+import io.github.thebinh9905.vitek.smart.SmartKeyboard
+import io.github.thebinh9905.vitek.smart.SmartKeyboardHost
 
 /**
- * 100% offline Android InputMethodService backed by CoreRust/vitek-core via JNI.
- * Zero INTERNET permission, strict password/incognito protection, 120Hz Canvas key plane,
- * and Bluetooth/DeX hardware keyboard support (Tab accept, Alt+1..5, Esc raw-key restore).
+ * Android InputMethodService backed by CoreRust/vitek-core via JNI. Typing is fully on-device; the
+ * `offline` edition has zero INTERNET permission, the `smart` edition adds an opt-in Gemini panel.
+ * Strict password/incognito protection, 120Hz Canvas key plane, and Bluetooth/DeX hardware keyboard support (Tab accept, Alt+1..5, Esc raw-key restore).
  */
-class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener {
+class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, SmartKeyboardHost {
     private var bridge: VitekCoreBridge? = null
     private val directState = InputConnectionAdapter.DirectCommittedState()
     private lateinit var stripView: SuggestionStripView
@@ -22,13 +26,31 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener {
     private var vietnameseEnabled = true
     private var showSuggestions = false
     private var incognitoOrSensitive = false
+    private var smart: SmartKeyboard? = null
+
+    override val service: InputMethodService get() = this
+    override val appConnection: InputConnection? get() = currentInputConnection
+
+    /** Where typed keys go: the Smart prompt box while it is open, otherwise the host app. */
+    private val typingConnection: InputConnection?
+        get() = smart?.captureConnection ?: currentInputConnection
+
+    override fun commitPendingWord() {
+        val b = bridge ?: return
+        InputConnectionAdapter.applyDirectCommands(typingConnection, directState, b.flush())
+        directState.reset()
+        clearSuggestions()
+    }
 
     override fun onCreate() {
         super.onCreate()
         bridge = VitekCoreBridge()
+        smart = Edition.createSmartKeyboard(this)
     }
 
     override fun onDestroy() {
+        smart?.destroy()
+        smart = null
         bridge?.close()
         bridge = null
         super.onDestroy()
@@ -41,6 +63,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener {
         stripView = SuggestionStripView(this) { _, cand -> acceptCandidate(cand) }
         stripView.visibility = if (showSuggestions) View.VISIBLE else View.GONE
         keyPlane = KeyPlaneView(this, this)
+        smart?.let { root.addView(it.createView()) }
         root.addView(stripView)
         root.addView(keyPlane)
         return root
@@ -59,13 +82,14 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener {
         if (::keyPlane.isInitialized) {
             keyPlane.setVietnamese(effective)
         }
+        smart?.onStartInput(info, allowed = !incognitoOrSensitive, restarting = restarting)
         updateSuggestions()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         val b = bridge
         if (b != null) {
-            InputConnectionAdapter.applyDirectCommands(currentInputConnection, directState, b.flush())
+            InputConnectionAdapter.applyDirectCommands(typingConnection, directState, b.flush())
         }
         directState.reset()
         clearSuggestions()
@@ -74,7 +98,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener {
 
     override fun onCharacter(ch: Char) {
         val b = bridge ?: return
-        val ic = currentInputConnection ?: return
+        val ic = typingConnection ?: return
         val res = b.handleKey(ch.code, VitekCoreBridge.EVENT_CHARACTER)
         InputConnectionAdapter.applyDirectCommands(ic, directState, res.commands)
         if (res.passThrough) {
@@ -86,7 +110,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener {
 
     override fun onBackspace() {
         val b = bridge ?: return
-        val ic = currentInputConnection ?: return
+        val ic = typingConnection ?: return
         val res = b.handleKey(0, VitekCoreBridge.EVENT_BACKSPACE)
         InputConnectionAdapter.applyDirectCommands(ic, directState, res.commands)
         if (res.passThrough) {
@@ -98,10 +122,14 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener {
 
     override fun onEnter() {
         val b = bridge ?: return
-        val ic = currentInputConnection ?: return
+        val ic = typingConnection ?: return
         val res = b.handleKey(0, VitekCoreBridge.EVENT_BOUNDARY)
         InputConnectionAdapter.applyDirectCommands(ic, directState, res.commands)
         directState.reset()
+        if (smart?.captureConnection != null) {
+            smart?.onSubmit()
+            return
+        }
         ic.commitText("\n", 1)
         clearSuggestions()
     }
@@ -109,13 +137,18 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener {
     override fun onToggleLanguage() {
         val b = bridge ?: return
         vietnameseEnabled = !vietnameseEnabled
-        InputConnectionAdapter.applyDirectCommands(currentInputConnection, directState, b.setVietnamese(vietnameseEnabled))
+        InputConnectionAdapter.applyDirectCommands(typingConnection, directState, b.setVietnamese(vietnameseEnabled))
         directState.reset()
         keyPlane.setVietnamese(vietnameseEnabled)
         clearSuggestions()
     }
 
     override fun onMoveCursor(delta: Int) {
+        if (smart?.captureConnection != null) {
+            commitPendingWord()
+            smart?.onMoveCursor(delta)
+            return
+        }
         val keyCode = if (delta > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
         repeat(kotlin.math.abs(delta)) {
             sendDownUpKeyEvents(keyCode)
@@ -141,7 +174,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener {
             }
         }
         if (keyCode == KeyEvent.KEYCODE_ESCAPE && b.isComposing) {
-            InputConnectionAdapter.applyDirectCommands(currentInputConnection, directState, b.restoreRawKeys())
+            InputConnectionAdapter.applyDirectCommands(typingConnection, directState, b.restoreRawKeys())
             directState.reset()
             clearSuggestions()
             return true
@@ -151,7 +184,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener {
 
     private fun acceptCandidate(cand: VitekCoreBridge.Candidate) {
         val b = bridge ?: return
-        val ic = currentInputConnection ?: return
+        val ic = typingConnection ?: return
         val insertion = if (cand.appendsSpace) "${cand.text} " else cand.text
         if (cand.expectedSuffix.isNotEmpty() && cand.replacementUtf16Len >= 0) {
             if (InputConnectionAdapter.replaceVerifiedSuffix(ic, directState, cand.expectedSuffix, insertion)) {
@@ -183,7 +216,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener {
             }
             return
         }
-        val before = InputConnectionAdapter.textBeforeCaret(currentInputConnection, 512)
+        val before = InputConnectionAdapter.textBeforeCaret(typingConnection, 512)
         val prefix = b.composition()
         val context = if (prefix.isEmpty() || before.endsWith(prefix)) before else before + prefix
         currentCandidates = b.suggest(context, prefix, 5, true)

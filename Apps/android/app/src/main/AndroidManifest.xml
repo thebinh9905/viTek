@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 100% offline IME: intentionally declares ZERO android.permission.INTERNET -->
+<!-- Shared by both editions: intentionally declares ZERO android.permission.INTERNET.
+     Only src/smart/AndroidManifest.xml may add it. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application

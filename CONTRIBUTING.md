@@ -32,6 +32,7 @@ scripts/verify_rust_c_abi.sh
 scripts/verify_linux_fcitx5.sh
 scripts/verify_windows_tsf.sh
 scripts/verify_android_jni.sh
+scripts/verify_android_app.sh   # cần Android SDK/NDK, chạy sau build_rust_android.sh
 
 # Build Xcode macOS
 xcodegen generate --spec Apps/macOS/project.yml

@@ -46,6 +46,29 @@ android {
         }
     }
 
+    // offline: the original promise, no network code and no INTERNET permission (F-Droid).
+    // smart: adds the opt-in Gemini panel. Separate applicationId, so no one gains INTERNET by updating.
+    flavorDimensions += "edition"
+    productFlavors {
+        create("offline") {
+            dimension = "edition"
+            isDefault = true
+        }
+        create("smart") {
+            dimension = "edition"
+            applicationIdSuffix = ".smart"
+        }
+    }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            // Host build of the JNI bridge, so the real typing engine runs in JVM tests.
+            System.getenv("VITEK_JNI_LIB_DIR")?.let { test.systemProperty("java.library.path", it) }
+            System.getenv("VITEK_SCREENSHOT_DIR")?.let { test.environment("VITEK_SCREENSHOT_DIR", it) }
+        }
+    }
+
     buildFeatures {
         compose = true
     }
@@ -99,4 +122,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.core:core-ktx:1.15.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }
