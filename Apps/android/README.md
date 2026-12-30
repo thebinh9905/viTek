@@ -11,15 +11,19 @@ Bàn phím tiếng Việt sử dụng lõi Rust **`CoreRust/vitek-core`** (~800 
 Hai bản không dùng GMS/Firebase, cài song song được, và việc gõ tiếng Việt luôn xử lý trên máy.
 
 ## Gemini trong viTek Smart
-1. Mở viTek Smart, thẻ *Cài đặt*, bật **Dùng Gemini trên bàn phím** và dán khóa từ [Google AI Studio](https://aistudio.google.com/apikey).
-2. Trên bàn phím, bấm biểu tượng Gemini ở đầu thanh công cụ để gõ câu hỏi, hoặc mở **Công cụ viết** để chọn một việc: sửa lỗi, viết lại, đổi giọng, rút gọn, dịch, tóm tắt, soạn trả lời, trích dữ liệu.
+1. Mở viTek Smart, thẻ *Cài đặt*, bật **Dùng Gemini trên bàn phím** và chọn cách kết nối:
+   - **Ứng dụng Gemini** (mặc định): không cần khóa. viTek mở ứng dụng Gemini với sẵn nội dung, nên dùng đúng gói bạn đăng nhập ở đó, kể cả Google AI Pro. Sao chép câu trả lời, quay lại và chạm **Dán từ Gemini**.
+   - **Trả lời ngay trên bàn phím**: dán khóa từ [Google AI Studio](https://aistudio.google.com/apikey). Gói Google AI Pro có [tín dụng API hằng tháng](https://aistudio.google.com/docs/google-ai-plans) dùng được với khóa trả phí của bạn.
+
+   Google chưa cho ứng dụng bên thứ ba đăng nhập thẳng vào gói AI Pro, và viTek không mượn thông tin đăng nhập của ứng dụng khác.
+2. Trên bàn phím, bấm **Hỏi Gemini** để gõ câu hỏi, hoặc chạm con cú để mở **Công cụ viết** để chọn một việc: sửa lỗi, viết lại, đổi giọng, rút gọn, dịch, tóm tắt, soạn trả lời, trích dữ liệu.
 3. Nguồn nội dung: đoạn chọn, cả ô nhập, clipboard, một ảnh, hoặc nội dung chia sẻ từ ứng dụng khác qua *Gửi tới bàn phím viTek*.
 4. Xem kết quả rồi bấm **Dùng bản này** (thay bản gốc, có **Hoàn tác**), **Chèn** hoặc sao chép. Chọn kiểu khác hoặc gõ yêu cầu để chỉnh tiếp. viTek không tự chèn, và không thay thế nếu văn bản gốc đã đổi.
 
 Mã nằm trong `app/src/smart/`: `GeminiKeyboard` (điều khiển), `GeminiPanelView` + `PromptField` (giao diện), `GeminiClient` (Interactions API, `store: false`), `GeminiSettings` (khóa mã hoá bằng Android Keystore). `app/src/main/` chỉ biết giao diện `SmartKeyboard`. Quyền riêng tư: [PRIVACY.md](../../PRIVACY.md), mục 8.
 
 ## Thiết kế
-Bàn phím và ứng dụng dùng chung bảng màu Material 3 (`ui/VitekTheme.kt`): màu động theo hình nền từ Android 12, bảng xanh dự phòng cho máy cũ, có giao diện tối. Bố cục phím theo thói quen Gboard: ký hiệu khi giữ phím, phím nổi, chạm đúp Shift để khóa chữ hoa, phím Enter đổi theo ô nhập. Để xuất ảnh kiểm tra giao diện, đặt `VITEK_SCREENSHOT_DIR` rồi chạy `scripts/verify_android_app.sh`.
+Nền tảng là Material 3, còn diện mạo là của viTek: xanh và vàng lấy từ cú viTek, phông Be Vietnam Pro, phím nổi như phím cú đang cầm (`ime/KeycapDrawable.kt`), màu vàng dành cho hành động chính. Người dùng có thể chuyển sang màu theo hình nền từ Android 12. **Thanh chọn dấu** (`core/ToneOptions.kt`, `ime/ToneBarView.kt`) hiện từ đang gõ với từng dấu do chính lõi gõ tính ra. Để xuất ảnh kiểm tra giao diện, đặt `VITEK_SCREENSHOT_DIR` rồi chạy `scripts/verify_android_app.sh`.
 
 ## Cấu trúc
 - `core-jni/`: cầu nối C11 JNI (`vitek_jni.c`, `-Wall -Wextra -Werror`, `-Wl,-z,max-page-size=16384`) + `CMakeLists.txt` + test JVM (`VitekJniSmokeTest.java`).

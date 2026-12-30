@@ -8,6 +8,10 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -20,6 +24,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import io.github.thebinh9905.vitek.R
 import io.github.thebinh9905.vitek.ime.KeyboardPalette
+import io.github.thebinh9905.vitek.ime.KeycapDrawable
 
 /** What the panel shows. The controller owns it; the view only draws it. */
 data class PanelState(
@@ -34,7 +39,13 @@ data class PanelState(
     val busy: Boolean = false,
     val canReplace: Boolean = false,
     val canRetry: Boolean = false,
-    val canUndo: Boolean = false
+    val canUndo: Boolean = false,
+    /** Something was copied since the user took a request to the Gemini app. */
+    val canPasteBack: Boolean = false,
+    /** Requests open the Gemini app instead of being answered here. */
+    val usesApp: Boolean = false,
+    /** Parts of [answer] to highlight. */
+    val changes: List<IntRange> = emptyList()
 ) {
     data class Chip(val id: String, val label: String, val icon: Int, val selected: Boolean)
 
@@ -48,9 +59,8 @@ data class PanelState(
 }
 
 /**
- * Toolbar and Gemini panel, following Material 3 components (icon buttons, filter and assist chips,
- * filled buttons, 48dp targets) and the flow of Gboard's writing tools: pick a style, review the
- * suggestion in a card where the keys were, then use it or describe a change.
+ * Toolbar and Gemini panel. Behavior and sizes follow Material 3 (chips, icon buttons, 48dp targets);
+ * the look is viTek's own: the owl opens the tools, tools are keycaps, and gold marks the main action.
  */
 class GeminiPanelView(
     context: Context,
@@ -62,6 +72,8 @@ class GeminiPanelView(
         fun onOpenTools()
         fun onClose()
         fun onOpenSettings()
+        fun onOpenInGemini()
+        fun onPasteBack()
         fun onAddImage()
         fun onUndo()
         fun onSource(id: String)
@@ -77,8 +89,16 @@ class GeminiPanelView(
     }
 
     private val density = resources.displayMetrics.density
-    private val regular = Typeface.create("sans-serif", Typeface.NORMAL)
-    private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    private val regular = palette.regular
+    private val medium = palette.medium
+    private var state = PanelState()
+
+    /** False while the tone bar uses the toolbar's row. */
+    var toolbarVisible = true
+        set(value) {
+            field = value
+            toolbar.show(!state.open && value)
+        }
 
     val prompt = PromptField(context, palette.primary)
 
@@ -87,8 +107,11 @@ class GeminiPanelView(
         setPadding(dp(4), 0, dp(4), 0)
     }
     private val undo = button("Hoàn tác", palette.modifier, palette.onModifier) { listener.onUndo() }
+    private val pasteBack = button("Dán từ Gemini", palette.accent, palette.onAccent) { listener.onPasteBack() }
+    private val shortcuts = chipRow()
+    private val shortcutScroll = scroller(shortcuts)
     private val panel = LinearLayout(context).apply { orientation = VERTICAL }
-    private val title = label("Gemini", 16f, medium, palette.onKey)
+    private val title = label("Gemini", 16f, palette.semibold, palette.onKey)
     private val sourceRow = chipRow()
     private val sourceScroll = scroller(sourceRow)
     private val newQuestion = iconButton(R.drawable.ic_chat_add_on, "Hỏi mới") { listener.onNewQuestion() }
@@ -104,7 +127,7 @@ class GeminiPanelView(
     }
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
         isIndeterminate = true
-        indeterminateTintList = ColorStateList.valueOf(palette.primary)
+        indeterminateTintList = ColorStateList.valueOf(palette.accent)
     }
     private val answer = label("", 16f, regular, palette.onKey).apply {
         setPadding(dp(16), dp(14), dp(16), dp(14))
@@ -117,9 +140,10 @@ class GeminiPanelView(
     }
     private val copy = iconButton(R.drawable.ic_content_copy, "Sao chép") { listener.onCopy() }
     private val retry = iconButton(R.drawable.ic_refresh, "Thử lại") { listener.onRetry() }
+    private val openInGemini = iconButton(R.drawable.ic_open_in_new, "Mở trong Gemini") { listener.onOpenInGemini() }
     private val insert = button("Chèn", Color.TRANSPARENT, palette.primary) { listener.onInsert() }
-    private val insertFilled = button("Chèn", palette.primary, palette.onPrimary) { listener.onInsert() }
-    private val use = button("Dùng bản này", palette.primary, palette.onPrimary) { listener.onReplace() }
+    private val insertFilled = button("Chèn", palette.accent, palette.onAccent) { listener.onInsert() }
+    private val use = button("Dùng bản này", palette.accent, palette.onAccent) { listener.onReplace() }
 
     private val promptBox = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -152,18 +176,20 @@ class GeminiPanelView(
     }
 
     private fun buildToolbar() {
-        fun add(view: View) = toolbar.addView(view, LayoutParams(0, dp(48), 1f))
-        val gemini = iconButton(R.drawable.ic_auto_awesome, "Hỏi Gemini") { listener.onOpen() }
-        gemini.background = InsetDrawable(ripple(shape(palette.modifier, 20f), palette.onModifier), dp(4))
-        gemini.imageTintList = ColorStateList.valueOf(palette.onModifier)
-        toolbar.addView(gemini, square(48))
-        add(iconButton(R.drawable.ic_edit_note, "Công cụ viết") { listener.onOpenTools() })
-        for (a in listOf(GeminiAction.FIX, GeminiAction.TO_ENGLISH, GeminiAction.REPLY)) {
-            add(iconButton(a.icon, a.label) { listener.onAction(a) })
+        val owl = iconButton(R.drawable.vitek_owl_face, "Công cụ viết") { listener.onOpenTools() }.apply {
+            imageTintList = null
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        add(iconButton(R.drawable.ic_add_photo_alternate, "Hỏi về một ảnh") { listener.onAddImage() })
-        add(iconButton(R.drawable.ic_settings_fill1, "Cài đặt viTek") { listener.onOpenSettings() })
+        toolbar.addView(owl, square(48))
+        shortcuts.addView(chip("Hỏi Gemini", R.drawable.ic_auto_awesome, selected = true, outlined = false) { listener.onOpen() })
+        for (a in listOf(GeminiAction.FIX, GeminiAction.REWRITE, GeminiAction.TO_ENGLISH, GeminiAction.REPLY)) {
+            shortcuts.addView(chip(a.label, a.icon, selected = false, outlined = false) { listener.onAction(a) })
+        }
+        shortcuts.setPadding(dp(4), 0, dp(4), 0)
+        toolbar.addView(shortcutScroll, LayoutParams(0, dp(48), 1f))
         toolbar.addView(undo, LayoutParams(WRAP_CONTENT, dp(48)))
+        toolbar.addView(pasteBack, LayoutParams(WRAP_CONTENT, dp(48)))
         addView(toolbar, LayoutParams(MATCH_PARENT, dp(48)))
     }
 
@@ -184,6 +210,7 @@ class GeminiPanelView(
         card.addView(answerScroll, LayoutParams(MATCH_PARENT, 0, 1f))
         buttons.addView(copy, square(48))
         buttons.addView(retry, square(48))
+        buttons.addView(openInGemini, square(48))
         buttons.addView(View(context), LayoutParams(0, 1, 1f))
         for (b in listOf(insert, insertFilled, use)) {
             buttons.addView(b, LayoutParams(WRAP_CONTENT, dp(48)).apply { marginStart = dp(4) })
@@ -217,10 +244,12 @@ class GeminiPanelView(
 
     /** [keysHeight] is the height the keys leave free when [PanelState.typing] is false. */
     fun render(s: PanelState, keysHeight: Int) {
+        state = s
         busy = s.busy
         val ready = s.setupMessage == null
-        toolbar.show(!s.open)
+        toolbar.show(!s.open && toolbarVisible)
         undo.show(s.canUndo)
+        pasteBack.show(s.canPasteBack && !s.canUndo)
         panel.show(s.open)
         prompt.showsCaret = s.typing
         prompt.capturing = s.open && ready
@@ -252,8 +281,8 @@ class GeminiPanelView(
         notice.show(ready && s.status != null && !s.busy && (!s.hasResult || s.hasAnswer))
         notice.text = s.status.orEmpty()
 
-        prompt.hint = if (s.hasAnswer) "Bạn muốn chỉnh gì?" else "Hỏi Gemini"
-        send.setImageResource(if (s.busy) R.drawable.ic_stop else R.drawable.ic_arrow_upward)
+        prompt.hint = if (s.hasAnswer) "Bạn muốn chỉnh gì?" else if (s.usesApp) "Hỏi trong ứng dụng Gemini" else "Hỏi Gemini"
+        send.setImageResource(when { s.busy -> R.drawable.ic_stop; s.usesApp -> R.drawable.ic_open_in_new; else -> R.drawable.ic_arrow_upward })
         send.contentDescription = if (s.busy) "Dừng" else "Gửi"
     }
 
@@ -282,39 +311,50 @@ class GeminiPanelView(
         progress.visibility = if (s.busy) VISIBLE else INVISIBLE
         // With no answer yet, the card itself carries the progress or error message.
         val shown = s.answer.ifEmpty { s.status.orEmpty() }
-        if (answer.text.toString() != shown) answer.text = shown
+        if (answer.text.toString() != shown || s.changes.isNotEmpty()) {
+            answer.text = SpannableString(shown).apply {
+                for (r in s.changes) {
+                    setSpan(BackgroundColorSpan(palette.highlight), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    setSpan(ForegroundColorSpan(palette.onHighlight), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+        }
         answer.setTextColor(if (s.hasAnswer) palette.onKey else palette.hint)
         buttons.show(!s.busy)
         copy.show(s.hasAnswer)
         retry.show(s.canRetry)
+        openInGemini.show(s.hasAnswer && !s.usesApp)
         insert.show(s.hasAnswer && s.canReplace)
         insertFilled.show(s.hasAnswer && !s.canReplace)
         use.show(s.canReplace)
     }
 
-    /** Two columns of icon-and-label pills, like Gboard's Material 3 Expressive shortcuts page. */
+    /** Every tool as a keycap in a three-column pad, like the keys it stands in for. */
     private fun toolGrid() = LinearLayout(context).apply {
         orientation = VERTICAL
-        setPadding(dp(8), 0, dp(8), 0)
-        for (pair in GeminiAction.entries.chunked(2)) {
+        setPadding(dp(4), 0, dp(4), dp(2))
+        val tiles = GeminiAction.entries.map { a -> tile(a.label, a.icon) { listener.onAction(a) } } +
+            tile("Hỏi về ảnh", R.drawable.ic_add_photo_alternate) { listener.onAddImage() } +
+            tile("Cài đặt", R.drawable.ic_settings_fill1) { listener.onOpenSettings() }
+        for (three in tiles.chunked(3)) {
             val line = LinearLayout(context)
-            for (a in pair) {
-                val item = label(a.label, 16f, regular, palette.onKey).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    maxLines = 1
-                    background = ripple(shape(palette.key, 24f), palette.onKey, 24f)
-                    val glyph = context.getDrawable(a.icon)!!.mutate()
-                    glyph.setBounds(0, 0, dp(24), dp(24))
-                    glyph.setTint(palette.primary)
-                    setCompoundDrawables(glyph, null, null, null)
-                    compoundDrawablePadding = dp(12)
-                    setPadding(dp(18), 0, dp(12), 0)
-                    setOnClickListener { listener.onAction(a) }
-                }
-                line.addView(item, LayoutParams(0, dp(48), 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
-            }
+            for (t in three) line.addView(t, LayoutParams(0, dp(62), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
             addView(line)
         }
+    }
+
+    private fun tile(value: String, icon: Int, onTap: () -> Unit) = label(value, 13f, medium, palette.onKey).apply {
+        gravity = Gravity.CENTER
+        maxLines = 1
+        includeFontPadding = false
+        background = KeycapDrawable(palette.key, palette.pressed(palette.key, palette.onKey), palette.edge(palette.key), density)
+        val glyph = context.getDrawable(icon)!!.mutate()
+        glyph.setBounds(0, 0, dp(22), dp(22))
+        glyph.setTint(palette.primary)
+        setCompoundDrawables(null, glyph, null, null)
+        compoundDrawablePadding = dp(3)
+        setPadding(dp(4), dp(9), dp(4), dp(10))
+        setOnClickListener { onTap() }
     }
 
     // Material 3 building blocks
@@ -398,6 +438,8 @@ class GeminiPanelView(
     private fun scroller(content: View) = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
         isFillViewport = true
+        isHorizontalFadingEdgeEnabled = true
+        setFadingEdgeLength(dp(20))
         addView(content)
     }
 

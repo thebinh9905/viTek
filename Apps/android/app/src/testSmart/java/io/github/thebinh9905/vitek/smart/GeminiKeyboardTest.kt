@@ -1,8 +1,12 @@
 package io.github.thebinh9905.vitek.smart
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.inputmethodservice.InputMethodService
@@ -367,6 +371,87 @@ class GeminiKeyboardTest {
         type("ma")
         service.onLiteral("1")
         assertEquals("ma1", field.text)
+    }
+
+    private fun useGeminiApp() {
+        GeminiSettings(service, FakeBox).route = GeminiRoute.APP
+        shadowOf(service.application).checkActivities(true)
+        shadowOf(service.packageManager).addActivityIfNotPresent(ComponentName(GeminiApp.PACKAGE, "Share"))
+        shadowOf(service.packageManager).addIntentFilterForActivity(
+            ComponentName(GeminiApp.PACKAGE, "Share"),
+            IntentFilter(Intent.ACTION_SEND).apply { addCategory(Intent.CATEGORY_DEFAULT); addDataType("text/plain") }
+        )
+    }
+
+    private fun copyInGemini(text: String, at: Long = System.currentTimeMillis() + 1000) {
+        service.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", text))
+        val copied = service.getSystemService(ClipboardManager::class.java).primaryClipDescription!!
+        ClipDescription::class.java.getDeclaredMethod("setTimestamp", Long::class.java).invoke(copied, at)
+    }
+
+    @Test
+    fun geminiAppGetsTheRequestAndItsAnswerComesBack() {
+        useGeminiApp()
+        field.set("Alo toi di hoc nhe", 4, 14)
+        tap("Sửa lỗi")
+        val sent = shadowOf(service.application).nextStartedActivity
+        assertEquals(GeminiApp.PACKAGE, sent.`package`)
+        assertTrue(sent.getStringExtra(Intent.EXTRA_TEXT)!!.contains("Văn bản:\ntoi di hoc"))
+        assertNull(requests.poll())
+        start()
+        assertFalse(shows("Dán từ Gemini"))
+        copyInGemini("tôi đi học")
+        start()
+        tap("Dán từ Gemini")
+        assertEquals("Alo toi di hoc nhe", field.text)
+        assertTrue(shows("tôi đi học"))
+        tap("Dùng bản này")
+        assertEquals("Alo tôi đi học nhe", field.text)
+        start()
+        assertFalse(shows("Dán từ Gemini"))
+    }
+
+    @Test
+    fun missingGeminiAppIsExplainedAndKeepsTheQuestion() {
+        useGeminiApp()
+        shadowOf(service.packageManager).removeActivity(ComponentName(GeminiApp.PACKAGE, "Share"))
+        tap("Hỏi Gemini")
+        type("xin chaof")
+        service.onEnter()
+        assertTrue(shows("Máy chưa có ứng dụng Gemini"))
+        assertTrue(shows("xin chào"))
+    }
+
+    @Test
+    fun withoutAKeyTheGeminiAppIsTheDefault() {
+        val settings = GeminiSettings(service, FakeBox)
+        assertEquals(GeminiRoute.KEY, settings.route)
+        settings.apiKey = null
+        assertEquals(GeminiRoute.APP, settings.route)
+    }
+
+    @Test
+    fun toneBarEditsTheWordBeingTyped() {
+        type("vieet")
+        assertFalse(shows("Hỏi Gemini"))
+        assertTrue(visible().first { it.name == "viêt" }.isSelected)
+        tap("việt")
+        assertEquals("việt", field.text)
+        tap("viết")
+        assertEquals("viết", field.text)
+        tap("viêt")
+        assertEquals("viêt", field.text)
+        type(" ")
+        assertTrue(shows("Hỏi Gemini"))
+        type("ma")
+        assertEquals(listOf("ma", "má", "mà", "mả", "mã", "mạ"), visible().map { it.name }.filter { it.length == 2 })
+    }
+
+    @Test
+    fun wordDiffMarksOnlyWhatChanged() {
+        val after = "Tôi đi học rồi nhé"
+        assertEquals(listOf("Tôi", "rồi"), WordDiff.changed("Toi đi học nhé", after).map { after.substring(it) })
+        assertTrue(WordDiff.changed("a b", "a b").isEmpty())
     }
 
     @Test

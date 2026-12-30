@@ -2,6 +2,7 @@ package io.github.thebinh9905.vitek.ui
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
@@ -10,12 +11,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +37,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -45,6 +49,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -63,13 +68,20 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent { VitekTheme { ViTekHomeScreen() } }
+        setContent { ThemedHome() }
     }
+}
+
+/** Re-reads the theme when the user changes the color setting. */
+@Composable
+internal fun ThemedHome(initialTab: Int = 0) {
+    var version by remember { mutableIntStateOf(0) }
+    key(version) { VitekTheme { ViTekHomeScreen(if (version == 0) initialTab else 1) { version++ } } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ViTekHomeScreen(initialTab: Int = 0) {
+private fun ViTekHomeScreen(initialTab: Int, onThemeChange: () -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(initialTab) }
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val background = MaterialTheme.colorScheme.surfaceContainer
@@ -116,6 +128,7 @@ internal fun ViTekHomeScreen(initialTab: Int = 0) {
                     KeyboardTab()
                 } else {
                     Edition.SettingsSection()
+                    AppearanceGroup(onThemeChange)
                     SettingsTab()
                 }
             }
@@ -141,6 +154,13 @@ private fun KeyboardTab() {
     LaunchedEffect(windowInfo.isWindowFocused) { status = keyboardStatus(context) }
     val (enabled, selected) = status
 
+    OwlGreeting(
+        when {
+            !enabled -> "Bật viTek để bắt đầu gõ"
+            !selected -> "Còn một bước nữa thôi"
+            else -> "Sẵn sàng. Gõ thử nhé!"
+        }
+    )
     SettingsGroup("Thiết lập") {
         SetupStep("Bật viTek", "Trong cài đặt bàn phím của máy", enabled) {
             context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
@@ -167,6 +187,43 @@ private fun KeyboardTab() {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 16.dp)
     )
+}
+
+/** The mascot on viTek blue, saying what to do next. */
+@Composable
+private fun OwlGreeting(message: String) = Surface(
+    shape = RoundedCornerShape(24.dp),
+    color = MaterialTheme.colorScheme.primaryContainer,
+    modifier = Modifier.fillMaxWidth()
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(20.dp)) {
+        Text(
+            message,
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
+            modifier = Modifier.weight(1f)
+        )
+        Image(painterResource(R.drawable.vitek_owl), contentDescription = null, modifier = Modifier.height(120.dp))
+    }
+}
+
+@Composable
+private fun AppearanceGroup(onThemeChange: () -> Unit) {
+    val context = LocalContext.current
+    val appearance = remember { Appearance(context) }
+    var toneBar by remember { mutableStateOf(appearance.toneBar) }
+    SettingsGroup("Bàn phím") {
+        SwitchRow("Thanh chọn dấu", toneBar, "Hiện từ đang gõ với đủ các dấu để chạm chọn") {
+            toneBar = it
+            appearance.toneBar = it
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SwitchRow("Màu theo hình nền", appearance.wallpaperColors, "Tắt để dùng xanh và vàng của viTek") {
+                appearance.wallpaperColors = it
+                onThemeChange()
+            }
+        }
+    }
 }
 
 @Composable

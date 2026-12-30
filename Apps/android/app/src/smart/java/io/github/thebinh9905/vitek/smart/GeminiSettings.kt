@@ -65,13 +65,27 @@ class KeystoreSecretBox : SecretBox {
     }
 }
 
-/** Gemini is off until the user turns it on and supplies their own key. */
+/** Where a request goes. */
+enum class GeminiRoute {
+    /** Google's Gemini app, with the account and plan the user is signed in to there. */
+    APP,
+
+    /** The Gemini API with the user's own key; the answer appears in the keyboard. */
+    KEY
+}
+
+/** Gemini is off until the user turns it on. */
 class GeminiSettings(context: Context, private val box: SecretBox = KeystoreSecretBox()) {
     private val prefs = context.getSharedPreferences("vitek_gemini_v1", Context.MODE_PRIVATE)
 
     var enabled: Boolean
         get() = prefs.getBoolean("enabled", false)
         set(value) = prefs.edit().putBoolean("enabled", value).apply()
+
+    var route: GeminiRoute
+        get() = GeminiRoute.entries.find { it.name == prefs.getString("route", null) }
+            ?: if (prefs.contains("api_key")) GeminiRoute.KEY else GeminiRoute.APP
+        set(value) = prefs.edit().putString("route", value.name).apply()
 
     var model: String
         get() = prefs.getString("model", null)?.takeIf { it in MODELS } ?: MODEL_FLASH

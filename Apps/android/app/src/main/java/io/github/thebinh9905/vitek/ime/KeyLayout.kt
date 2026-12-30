@@ -2,7 +2,7 @@ package io.github.thebinh9905.vitek.ime
 
 import kotlin.math.max
 
-enum class KeyRole { LETTER, SPACE, TOOL, MODIFIER }
+enum class KeyRole { LETTER, SPACE, MODIFIER, ENTER }
 
 /**
  * One key of a layout. [weight] is in tenths of the row width. [alt] is typed on long press and shown as
@@ -35,7 +35,7 @@ object KeyIds {
     const val SPACE = " "
 }
 
-/** Key arrangement in the phone layout people know from Gboard. */
+/** Standard phone key arrangement, plus a VI/EN key next to the space bar. */
 object KeyLayout {
     enum class Page { LETTERS, SYMBOLS, MORE_SYMBOLS }
 
@@ -64,10 +64,10 @@ object KeyLayout {
         listOf(
             wide(if (page == Page.LETTERS) KeyIds.SYMBOLS else KeyIds.LETTERS),
             KeySpec(",", role = KeyRole.MODIFIER),
-            KeySpec(KeyIds.LANGUAGE, role = KeyRole.TOOL),
-            KeySpec(KeyIds.SPACE, 4f, KeyRole.SPACE),
+            KeySpec(KeyIds.LANGUAGE, 1.2f, KeyRole.MODIFIER),
+            KeySpec(KeyIds.SPACE, 3.8f, KeyRole.SPACE),
             KeySpec(".", role = KeyRole.MODIFIER),
-            wide(KeyIds.ENTER)
+            KeySpec(KeyIds.ENTER, 1.5f, KeyRole.ENTER)
         )
     )
 

@@ -14,6 +14,9 @@ interface SmartKeyboard {
     /** Non-null while typed keys must go to the prompt box instead of the host app. */
     val captureConnection: InputConnection?
 
+    /** The toolbar row can lend its place to the tone bar while a word is being typed. */
+    fun setToolbarVisible(visible: Boolean)
+
     fun createView(palette: KeyboardPalette): View
     fun onStartInput(info: EditorInfo?, allowed: Boolean, restarting: Boolean)
     fun onSubmit()

@@ -1,7 +1,6 @@
 package io.github.thebinh9905.vitek.ime
 
 import android.content.Context
-import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
@@ -10,7 +9,7 @@ import io.github.thebinh9905.vitek.core.VitekCoreBridge
 
 /**
  * Suggestion strip: up to three candidates in equal columns separated by thin dividers, the best one in
- * medium weight. Inline results (=) and homophone fixes (✦) use the primary color.
+ * heavier weight. Inline results (=) and homophone fixes (✦) use the primary color.
  */
 class SuggestionStripView(
     context: Context,
@@ -48,7 +47,7 @@ class SuggestionStripView(
                     textSize = 16f
                     maxLines = 1
                     gravity = Gravity.CENTER
-                    typeface = Typeface.create(if (index == 0) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+                    typeface = if (index == 0) palette.semibold else palette.regular
                     setTextColor(if (candidate.source == 6 || candidate.source == 7) palette.primary else palette.onKey)
                     setOnClickListener { onPick(index, candidate) }
                 },

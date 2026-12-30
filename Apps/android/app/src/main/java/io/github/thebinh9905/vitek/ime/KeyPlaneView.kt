@@ -3,9 +3,7 @@ package io.github.thebinh9905.vitek.ime
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Typeface
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -61,8 +59,6 @@ class KeyPlaneView(
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
-    private val regular = Typeface.create("sans-serif", Typeface.NORMAL)
-    private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
     private var page = KeyLayout.Page.LETTERS
     private var shift = Shift.OFF
@@ -79,13 +75,9 @@ class KeyPlaneView(
 
     private val previewLabel = TextView(context).apply {
         gravity = Gravity.CENTER
-        typeface = regular
+        typeface = palette.medium
         setTextColor(palette.onKey)
-        background = GradientDrawable().apply {
-            setColor(palette.preview)
-            cornerRadius = 28 * density
-        }
-        elevation = 3 * density
+        background = KeycapDrawable(palette.card, palette.card, palette.edge(palette.card), density)
     }
     private val preview = PopupWindow(previewLabel).apply {
         isTouchable = false
@@ -135,8 +127,8 @@ class KeyPlaneView(
     fun preferredHeight(): Int {
         val screen = resources.displayMetrics
         val landscape = screen.widthPixels > screen.heightPixels
-        // 60dp per row on phones, matching Gboard screenshots. In landscape keep at least half of the screen for the app.
-        val rowHeight = if (landscape) min(60f, screen.heightPixels / density * 0.5f / ROWS) else 60f
+        // 58dp per row on phones. In landscape keep at least half of the screen for the app.
+        val rowHeight = if (landscape) min(58f, screen.heightPixels / density * 0.5f / ROWS) else 58f
         return ((rowHeight * ROWS + PAD_TOP + PAD_BOTTOM) * density).toInt()
     }
 
@@ -151,7 +143,7 @@ class KeyPlaneView(
         val split = if (width / density >= 600f) 72f * density else 0f
         keys = KeyLayout.place(
             page, width - side * 2, height - (PAD_TOP + PAD_BOTTOM) * density,
-            gapX = 5f * density, gapY = 9f * density, split = split
+            gapX = 5f * density, gapY = 8f * density, split = split
         ).map { PlacedKey(it.spec, it.left + side, it.top + PAD_TOP * density, it.right + side, it.bottom + PAD_TOP * density) }
         invalidate()
     }
@@ -165,6 +157,7 @@ class KeyPlaneView(
         KeyIds.SYMBOLS -> "?123"
         KeyIds.MORE_SYMBOLS -> "=\\<"
         KeyIds.LETTERS -> "ABC"
+        KeyIds.LANGUAGE -> if (vietnamese) "VI" else "EN"
         KeyIds.SPACE -> if (vietnamese) "Tiếng Việt" else "English"
         else -> if (shift != Shift.OFF && spec.id[0].isLetter()) spec.id.uppercase() else spec.id
     }
@@ -176,7 +169,6 @@ class KeyPlaneView(
             Shift.LOCKED -> R.drawable.ic_keyboard_capslock
         }
         KeyIds.DELETE -> R.drawable.ic_backspace
-        KeyIds.LANGUAGE -> R.drawable.ic_language
         KeyIds.ENTER -> enterAction.icon
         else -> 0
     }
@@ -184,16 +176,20 @@ class KeyPlaneView(
     override fun onDraw(canvas: Canvas) {
         val pressed = router.currentHighlights()
         for (k in keys) {
-            val tonal = k.spec.role == KeyRole.MODIFIER
-            val container = if (tonal) palette.modifier else palette.key
-            val content = if (tonal) palette.onModifier else palette.onKey
-            fill.color = if (k.spec.id in pressed) palette.pressed(container, content) else container
-            // Every key is a full pill, as in Gboard's Material 3 Expressive keys.
-            val radius = min(k.bottom - k.top, k.right - k.left) / 2
-            canvas.drawRoundRect(k.left, k.top, k.right, k.bottom, radius, radius, fill)
-
+            val on = (k.spec.id == KeyIds.LANGUAGE && vietnamese) || (k.spec.id == KeyIds.SHIFT && shift != Shift.OFF)
+            val (container, content) = when {
+                k.spec.role == KeyRole.ENTER -> palette.accent to palette.onAccent
+                on -> palette.primary to palette.onPrimary
+                k.spec.role == KeyRole.MODIFIER -> palette.modifier to palette.onModifier
+                else -> palette.key to palette.onKey
+            }
+            val down = k.spec.id in pressed
+            val sink = Keycap.draw(
+                canvas, fill, k.left, k.top, k.right, k.bottom,
+                if (down) palette.pressed(container, content) else container, palette.edge(container), down, density
+            )
             val cx = (k.left + k.right) / 2
-            val cy = (k.top + k.bottom) / 2
+            val cy = (k.top + k.bottom - Keycap.DEPTH_DP * density) / 2 + sink
             val icon = iconOf(k.spec)
             if (icon != 0) {
                 drawIcon(canvas, icon, cx, cy, content)
@@ -201,17 +197,17 @@ class KeyPlaneView(
             }
             val label = labelOf(k.spec)
             text.color = if (k.spec.role == KeyRole.SPACE) palette.hint else content
-            text.typeface = if (k.spec.role == KeyRole.MODIFIER && label.length > 1) medium else regular
+            text.typeface = if (k.spec.role == KeyRole.MODIFIER && label.length > 1) palette.semibold else palette.medium
             text.textSize = density * when {
                 k.spec.role == KeyRole.SPACE -> 14f
                 label.length > 1 -> 15f
-                else -> 24f
+                else -> 22f
             }
             canvas.drawText(label, cx, cy - (text.descent() + text.ascent()) / 2f, text)
             k.spec.alt?.let {
                 text.color = palette.hint
                 text.textSize = 10f * density
-                canvas.drawText(it, k.right - 10 * density, k.top + 13 * density, text)
+                canvas.drawText(it, k.right - 8 * density, k.top + 12 * density + sink, text)
             }
         }
     }

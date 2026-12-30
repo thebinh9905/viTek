@@ -25,7 +25,8 @@ fun interface GeminiTransport {
 
 /**
  * Drives the Gemini panel. Nothing is read for sending or sent until the user taps an action or
- * "Gửi", and an answer never reaches the host app until the user taps "Thay thế" or "Chèn".
+ * "Gửi", and an answer never reaches the host app until the user taps "Dùng bản này" or "Chèn".
+ * Requests go to the Gemini API or to the Gemini app, as chosen in [GeminiSettings.route].
  */
 class GeminiKeyboard(
     private val host: SmartKeyboardHost,
@@ -71,11 +72,18 @@ class GeminiKeyboard(
     private var job: Job? = null
     private var call: GeminiCall? = null
 
+    /** A request the user took to the Gemini app, and when. Its answer comes back through the clipboard. */
+    private var handOff: Pair<Job, Long>? = null
+
     /** The last in-place replacement, as (original, replacement). */
     private var undo: Pair<String, String>? = null
 
     override val captureConnection: InputConnection?
         get() = view?.prompt?.takeIf { it.capturing }?.connection
+
+    override fun setToolbarVisible(visible: Boolean) {
+        view?.toolbarVisible = visible
+    }
 
     override fun createView(palette: KeyboardPalette): View {
         stopRequest()
@@ -96,6 +104,7 @@ class GeminiKeyboard(
         fieldKey = key
         view?.show(allowed)
         if (!allowed) return
+        if (!state.open) update { copy(canPasteBack = hasGeminiAnswer()) }
         // The user may be coming back from settings after adding a key.
         if (state.setupMessage != null) onOpen()
         SmartInbox.take()?.let { item ->
@@ -216,13 +225,11 @@ class GeminiKeyboard(
         }
         val previous = job
         if (previous != null && state.hasAnswer) {
-            prompt.clear()
-            start(Job(previous.instruction, previous.material, previous.image, previous.action, state.answer, typed))
+            if (start(Job(previous.instruction, previous.material, previous.image, previous.action, state.answer, typed))) prompt.clear()
             return
         }
         val material = source?.let { readMaterial(it) ?: return }
-        prompt.clear()
-        start(Job(typed, material, image))
+        if (start(Job(typed, material, image))) prompt.clear()
     }
 
     override fun onStop() {
@@ -233,7 +240,26 @@ class GeminiKeyboard(
     override fun onNewQuestion() {
         job = null
         refresh()
-        update { copy(answer = "", action = null, typing = true, canReplace = false, canRetry = false) }
+        update { copy(answer = "", changes = emptyList(), action = null, typing = true, canReplace = false, canRetry = false) }
+    }
+
+    override fun onOpenInGemini() {
+        job?.let { takeToGemini(Job(it.instruction, it.material, it.image, it.action, state.answer)) }
+    }
+
+    /** Shows what the user copied in the Gemini app as the answer to the request they took there. */
+    override fun onPasteBack() {
+        val (from, _) = handOff ?: return
+        val text = clipboardText()?.trim()
+        if (text.isNullOrEmpty()) {
+            Toast.makeText(context, "Clipboard không có văn bản dùng được.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        open()
+        job = from
+        refresh()
+        update { copy(typing = false, action = from.action, canRetry = true) }
+        showAnswer(from, text)
     }
 
     override fun onRetry() {
@@ -258,6 +284,7 @@ class GeminiKeyboard(
             }
         }
         ic.commitText(text, 1)
+        handOff = null
         close()
     }
 
@@ -272,6 +299,7 @@ class GeminiKeyboard(
         }
         if (replaced) {
             undo = material.text to state.answer
+            handOff = null
             close()
         } else {
             update { copy(status = "Văn bản gốc đã thay đổi nên viTek không thay thế. Hãy dùng Chèn hoặc Sao chép.") }
@@ -280,11 +308,47 @@ class GeminiKeyboard(
 
     // Requests
 
-    private fun start(next: Job) {
+    private fun showAnswer(from: Job, text: String) = update {
+        val changes = from.material?.takeIf { from.action == GeminiAction.FIX }?.let { WordDiff.changed(it.text, text) }
+        copy(
+            busy = false, answer = text, changes = changes.orEmpty(), status = null,
+            canReplace = from.inPlace, canRetry = true
+        )
+    }
+
+    private fun takeToGemini(next: Job): Boolean {
+        val text = GeminiPrompt.readable(next.instruction, next.material?.text, next.draft, next.refinement)
+        val problem = GeminiApp.open(context, text, next.image)
+        if (problem != null) {
+            update { copy(status = problem) }
+            return false
+        }
+        handOff = next to System.currentTimeMillis()
+        Toast.makeText(context, "Sao chép câu trả lời trong Gemini rồi quay lại đây.", Toast.LENGTH_LONG).show()
+        close()
+        return true
+    }
+
+    /** Looks only at when something was copied. The content is read after the user taps "Dán từ Gemini". */
+    private fun hasGeminiAnswer(): Boolean {
+        val (_, leftAt) = handOff ?: return false
+        if (System.currentTimeMillis() - leftAt > HAND_OFF_TTL_MS) {
+            handOff = null
+            return false
+        }
+        val copied = clipboard().primaryClipDescription ?: return false
+        return copied.timestamp > leftAt && copied.hasMimeType("text/*")
+    }
+
+    /** Returns false when the request could not go anywhere, so the typed question is kept. */
+    private fun start(next: Job): Boolean {
+        if (settings.route == GeminiRoute.APP) {
+            return takeToGemini(next)
+        }
         val key = settings.apiKey
         if (key == null) {
             update { copy(setupMessage = setupMessage()) }
-            return
+            return false
         }
         stopRequest()
         job = next
@@ -293,7 +357,7 @@ class GeminiKeyboard(
         val request = GeminiPrompt.build(next.instruction, next.material?.text, next.image, next.draft, next.refinement)
         val transport = transportFor(key, settings.model)
         refresh()
-        update { copy(busy = true, typing = false, action = next.action, answer = "", status = "Gemini đang trả lời…", canReplace = false, canRetry = false) }
+        update { copy(busy = true, typing = false, action = next.action, answer = "", changes = emptyList(), status = "Gemini đang trả lời…", canReplace = false, canRetry = false) }
         worker.execute {
             val failure = try {
                 transport.stream(request, current) { piece ->
@@ -306,12 +370,13 @@ class GeminiKeyboard(
             onMain(current) {
                 call = null
                 if (failure == null) {
-                    update { copy(busy = false, answer = answer.trim(), status = null, canReplace = next.inPlace, canRetry = true) }
+                    showAnswer(next, state.answer.trim())
                 } else {
                     endWithoutAnswer(failure)
                 }
             }
         }
+        return true
     }
 
     /** Half an answer must not look finished, so it is dropped and any earlier draft comes back. */
@@ -319,7 +384,7 @@ class GeminiKeyboard(
         val draft = job?.draft
         update {
             copy(
-                busy = false, answer = draft.orEmpty(), status = reason,
+                busy = false, answer = draft.orEmpty(), changes = emptyList(), status = reason,
                 canReplace = draft != null && job?.inPlace == true, canRetry = job != null
             )
         }
@@ -402,7 +467,7 @@ class GeminiKeyboard(
         stopRequest()
         job = null
         undo = null
-        update { PanelState(open = true, setupMessage = setupMessage()) }
+        update { PanelState(open = true, setupMessage = setupMessage(), usesApp = settings.route == GeminiRoute.APP) }
     }
 
     private fun close() {
@@ -413,12 +478,12 @@ class GeminiKeyboard(
         received = null
         image = null
         job = null
-        update { PanelState(canUndo = undo != null) }
+        update { PanelState(canUndo = undo != null, canPasteBack = hasGeminiAnswer()) }
     }
 
     private fun setupMessage(): String? = when {
         !settings.enabled -> "Gemini đang tắt. Bật trong cài đặt viTek để dùng."
-        settings.apiKey == null -> "Cần khóa Gemini API của bạn. Thêm khóa trong cài đặt viTek để dùng."
+        settings.route == GeminiRoute.KEY && settings.apiKey == null -> "Cần khóa Gemini API của bạn. Thêm khóa, hoặc chuyển sang dùng ứng dụng Gemini, trong cài đặt viTek."
         else -> null
     }
 
@@ -443,5 +508,6 @@ class GeminiKeyboard(
 
     private companion object {
         const val IMAGE = "IMAGE"
+        const val HAND_OFF_TTL_MS = 30 * 60_000L
     }
 }

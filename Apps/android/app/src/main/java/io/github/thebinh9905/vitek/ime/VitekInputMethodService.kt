@@ -1,5 +1,6 @@
 package io.github.thebinh9905.vitek.ime
 
+import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.view.KeyEvent
 import android.view.View
@@ -9,10 +10,13 @@ import android.widget.LinearLayout
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import io.github.thebinh9905.vitek.core.InputConnectionAdapter
+import io.github.thebinh9905.vitek.core.ToneOptions
 import io.github.thebinh9905.vitek.core.VitekCoreBridge
 import io.github.thebinh9905.vitek.smart.Edition
 import io.github.thebinh9905.vitek.smart.SmartKeyboard
 import io.github.thebinh9905.vitek.smart.SmartKeyboardHost
+import io.github.thebinh9905.vitek.ui.Appearance
+import io.github.thebinh9905.vitek.ui.MainActivity
 
 /**
  * Android InputMethodService backed by CoreRust/vitek-core via JNI. Typing is fully on-device; the
@@ -30,6 +34,9 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
     private var incognitoOrSensitive = false
     private var smart: SmartKeyboard? = null
     private var fieldInfo: EditorInfo? = null
+    private var tones: ToneOptions? = null
+    private var toneBar: ToneBarView? = null
+    private var toneBarOn = true
 
     override val service: InputMethodService get() = this
     override val appConnection: InputConnection? get() = currentInputConnection
@@ -60,12 +67,15 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
     override fun onCreate() {
         super.onCreate()
         bridge = VitekCoreBridge()
+        tones = ToneOptions()
         smart = Edition.createSmartKeyboard(this)
     }
 
     override fun onDestroy() {
         smart?.destroy()
         smart = null
+        tones?.close()
+        tones = null
         bridge?.close()
         bridge = null
         super.onDestroy()
@@ -93,6 +103,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
         stripView.visibility = if (showSuggestions) View.VISIBLE else View.GONE
         keyPlane = KeyPlaneView(this, palette, this)
         smart?.let { root.addView(it.createView(palette)) }
+        toneBar = ToneBarView(this, palette, idleRow(), ::pickTone).also(root::addView)
         root.addView(stripView)
         root.addView(keyPlane)
         return root
@@ -102,6 +113,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
         super.onStartInputView(info, restarting)
         directState.reset()
         fieldInfo = info
+        toneBarOn = Appearance(this).toneBar
         val b = bridge ?: return
         val prefs = getSharedPreferences("vitek_backup_v1", MODE_PRIVATE)
         b.setVocabularyPacks(prefs.getString("vocabulary_packs", "") ?: "")
@@ -264,7 +276,35 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
         clearSuggestions()
     }
 
+    /** The Smart toolbar fills the row between words; without it the owl and common marks do. */
+    private fun idleRow() = if (smart != null) null else ToneBarView.Idle(
+        onOwl = { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+        onMark = ::onLiteral
+    )
+
+    /** Sends the tone's Telex key, so the engine edits the word exactly as if it had been typed. */
+    private fun pickTone(option: ToneOptions.Option) {
+        if (!option.selected) onCharacter(option.key)
+    }
+
+    private fun updateToneBar() {
+        val bar = toneBar ?: return
+        val b = bridge ?: return
+        val inPanel = smart?.captureConnection != null
+        val options = if (toneBarOn && !inPanel && b.isVietnamese && b.isComposing) {
+            tones?.of(b.composition()).orEmpty()
+        } else {
+            emptyList()
+        }
+        bar.render(options)
+        // Without a Smart toolbar the row stays reserved, so the keys do not jump while typing.
+        val reserved = smart == null && toneBarOn
+        bar.visibility = if (options.isNotEmpty() || reserved) View.VISIBLE else View.GONE
+        smart?.setToolbarVisible(options.isEmpty())
+    }
+
     private fun updateSuggestions() {
+        updateToneBar()
         val b = bridge ?: return
         if (!showSuggestions || incognitoOrSensitive || !b.isVietnamese) {
             clearSuggestions()
@@ -284,6 +324,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
     }
 
     private fun clearSuggestions() {
+        updateToneBar()
         currentCandidates = emptyList()
         if (::stripView.isInitialized) {
             stripView.render(emptyList())
