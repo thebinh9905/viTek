@@ -21,6 +21,8 @@ class TouchInputRouter {
 
     fun pointerUp(pointerId: Int): String? = activeKeys.remove(pointerId)
 
+    fun keyOf(pointerId: Int): String? = activeKeys[pointerId]
+
     fun cancelAll() {
         activeKeys.clear()
     }

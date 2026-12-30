@@ -2,55 +2,96 @@ package io.github.thebinh9905.vitek.ime
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.widget.PopupWindow
+import android.widget.TextView
+import io.github.thebinh9905.vitek.R
 import io.github.thebinh9905.vitek.core.TouchInputRouter
 import kotlin.math.abs
+import kotlin.math.min
 
 /**
- * Custom Canvas 120Hz key plane with zero layout thrash, multi-touch rollover,
- * hold-backspace repeat, and foldable/tablet Split Layout support.
+ * Canvas key plane drawn with Material 3 color roles: multi-touch rollover, key previews, long-press
+ * symbols, caps lock, hold-to-delete, space-bar cursor control, and a split layout on wide screens.
  */
 class KeyPlaneView(
     context: Context,
+    private val palette: KeyboardPalette,
     private val listener: KeyListener
 ) : View(context) {
 
     interface KeyListener {
         fun onCharacter(ch: Char)
+
+        /** Text typed as is, bypassing Telex/VNI, such as a digit from a long press. */
+        fun onLiteral(text: String)
         fun onBackspace()
         fun onEnter()
         fun onToggleLanguage()
         fun onMoveCursor(delta: Int)
     }
 
-    private data class KeyRect(
-        val id: String,
-        val label: String,
-        val rect: RectF,
-        val isAccent: Boolean = false
-    )
-
-    private val router = TouchInputRouter()
-    private val keys = mutableListOf<KeyRect>()
-    private val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
+    /** What the Enter key does in the current field; decides its icon. */
+    enum class EnterAction(val icon: Int) {
+        NEW_LINE(R.drawable.ic_keyboard_return),
+        GO(R.drawable.ic_arrow_forward),
+        SEARCH(R.drawable.ic_search),
+        SEND(R.drawable.ic_send),
+        NEXT(R.drawable.ic_arrow_forward),
+        DONE(R.drawable.ic_check)
     }
-    private val handler = Handler(Looper.getMainLooper())
 
-    private var shifted = false
-    private var symbolsMode = false
+    private enum class Shift { OFF, ONCE, LOCKED }
+
+    private val density = resources.displayMetrics.density
+    private val router = TouchInputRouter()
+    private val handler = Handler(Looper.getMainLooper())
+    private var keys = emptyList<PlacedKey>()
+    private val icons = HashMap<Int, Drawable>()
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val regular = Typeface.create("sans-serif", Typeface.NORMAL)
+    private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
+    private var page = KeyLayout.Page.LETTERS
+    private var shift = Shift.OFF
+    private var lastShiftAt = 0L
     private var vietnamese = true
+    private var enterAction = EnterAction.NEW_LINE
+
     private var backspaceHeld = false
+    private var spacePointer = -1
     private var spaceStartX = 0f
     private var spaceCursorMoved = false
+    private var previewPointer = -1
+    private var altArmed = false
+
+    private val previewLabel = TextView(context).apply {
+        gravity = Gravity.CENTER
+        typeface = regular
+        setTextColor(palette.onKey)
+        background = GradientDrawable().apply {
+            setColor(palette.preview)
+            cornerRadius = 16 * density
+        }
+        elevation = 3 * density
+    }
+    private val preview = PopupWindow(previewLabel).apply {
+        isTouchable = false
+        isClippingEnabled = false
+        animationStyle = 0
+    }
 
     private val backspaceRepeat = object : Runnable {
         override fun run() {
@@ -60,202 +101,273 @@ class KeyPlaneView(
         }
     }
 
+    private val showAlt = Runnable {
+        val alt = keys.firstOrNull { it.spec.id == router.keyOf(previewPointer) }?.spec?.alt ?: return@Runnable
+        altArmed = true
+        previewLabel.text = alt
+        previewLabel.setTextColor(palette.primary)
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
+
+    init {
+        setBackgroundColor(palette.board)
+    }
+
     fun setVietnamese(enabled: Boolean) {
         vietnamese = enabled
         invalidate()
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec)
-        val density = resources.displayMetrics.density
-        val height = (228f * density).toInt()
-        setMeasuredDimension(width, height)
+    fun setEnterAction(action: EnterAction) {
+        enterAction = action
+        invalidate()
+    }
+
+    /** Back to plain letters, as a new field expects. */
+    fun reset() {
+        shift = Shift.OFF
+        showPage(KeyLayout.Page.LETTERS)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
+        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), preferredHeight())
+
+    fun preferredHeight(): Int {
+        val screen = resources.displayMetrics
+        val landscape = screen.widthPixels > screen.heightPixels
+        // 56dp per row on phones. In landscape keep at least half of the screen for the app.
+        val rowHeight = if (landscape) min(56f, screen.heightPixels / density * 0.5f / ROWS) else 56f
+        return ((rowHeight * ROWS + PAD_TOP + PAD_BOTTOM) * density).toInt()
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        rebuildLayout(w.toFloat(), h.toFloat())
+        layoutKeys()
     }
 
-    private fun rebuildLayout(totalW: Float, totalH: Float) {
-        keys.clear()
-        val d = resources.displayMetrics.density
-        val gap = 5f * d
-        val padH = 4f * d
-        val padV = 6f * d
-        val rowCount = 4
-        val rowH = (totalH - padV * 2 - gap * (rowCount - 1)) / rowCount
-        // Foldable / tablet split gap when viewport >= 600dp
-        val splitGap = if (totalW / d >= 600f) 56f * d else 0f
+    private fun layoutKeys() {
+        if (width == 0) return
+        val side = PAD_SIDE * density
+        val split = if (width / density >= 600f) 72f * density else 0f
+        keys = KeyLayout.place(
+            page, width - side * 2, height - (PAD_TOP + PAD_BOTTOM) * density,
+            gapX = 5f * density, gapY = 9f * density, split = split
+        ).map { PlacedKey(it.spec, it.left + side, it.top + PAD_TOP * density, it.right + side, it.bottom + PAD_TOP * density) }
+        invalidate()
+    }
 
-        val rows = if (symbolsMode) {
-            listOf(
-                listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"),
-                listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/"),
-                listOf("=\\<", "*", "\"", "'", ":", ";", "!", "?", "⌫")
-            )
-        } else {
-            listOf(
-                listOf("q", "w", "e", "r", "t", "y", "u", "i", "o", "p"),
-                listOf("a", "s", "d", "f", "g", "h", "j", "k", "l"),
-                listOf("⇧", "z", "x", "c", "v", "b", "n", "m", "⌫")
-            )
-        }
+    private fun showPage(next: KeyLayout.Page) {
+        page = next
+        layoutKeys()
+    }
 
-        for (r in rows.indices) {
-            val row = rows[r]
-            val y = padV + r * (rowH + gap)
-            val usableW = totalW - padH * 2 - splitGap
-            val unitW = (usableW - gap * (row.size - 1)) / row.size
-            val mid = row.size / 2
-            var x = padH
-            for (c in row.indices) {
-                if (splitGap > 0f && c == mid) {
-                    x += splitGap
-                }
-                val raw = row[c]
-                val label = if (!symbolsMode && shifted && raw.length == 1 && raw[0].isLetter()) {
-                    raw.uppercase()
-                } else {
-                    raw
-                }
-                val isSpecial = raw in setOf("⇧", "⌫", "=\\<")
-                keys += KeyRect(raw, label, RectF(x, y, x + unitW, y + rowH), isAccent = isSpecial)
-                x += unitW + gap
-            }
-        }
+    private fun labelOf(spec: KeySpec): String = when (spec.id) {
+        KeyIds.SYMBOLS -> "?123"
+        KeyIds.MORE_SYMBOLS -> "=\\<"
+        KeyIds.LETTERS -> "ABC"
+        KeyIds.SPACE -> if (vietnamese) "Tiếng Việt" else "English"
+        else -> if (shift != Shift.OFF && spec.id[0].isLetter()) spec.id.uppercase() else spec.id
+    }
 
-        // Bottom row: 123/ABC, VI/EN, Space, ., Return
-        val y4 = padV + 3 * (rowH + gap)
-        val avail = totalW - padH * 2 - gap * 4
-        val weights = floatArrayOf(1.4f, 1.3f, 4.7f, 1.1f, 1.5f)
-        val totalWeight = weights.sum()
-        val ids = arrayOf("MODE", "LANG", " ", ".", "↵")
-        val labels = arrayOf(if (symbolsMode) "ABC" else "123", if (vietnamese) "VI" else "EN", "viTek", ".", "↵")
-        var bx = padH
-        for (i in ids.indices) {
-            val kw = avail * (weights[i] / totalWeight)
-            keys += KeyRect(ids[i], labels[i], RectF(bx, y4, bx + kw, y4 + rowH), isAccent = i != 2 && i != 3)
-            bx += kw + gap
+    private fun iconOf(spec: KeySpec): Int = when (spec.id) {
+        KeyIds.SHIFT -> when (shift) {
+            Shift.OFF -> R.drawable.ic_shift
+            Shift.ONCE -> R.drawable.ic_shift_fill1
+            Shift.LOCKED -> R.drawable.ic_keyboard_capslock
         }
+        KeyIds.DELETE -> R.drawable.ic_backspace
+        KeyIds.LANGUAGE -> R.drawable.ic_language
+        KeyIds.ENTER -> enterAction.icon
+        else -> 0
     }
 
     override fun onDraw(canvas: Canvas) {
-        canvas.drawColor(Color.parseColor("#E9ECF2"))
-        val d = resources.displayMetrics.density
-        val radius = 8f * d
-        val highlights = router.currentHighlights()
-        textPaint.textSize = 18f * d
-
+        val pressed = router.currentHighlights()
         for (k in keys) {
-            val active = highlights.contains(k.id)
-            keyPaint.color = when {
-                active -> Color.parseColor("#38BDF8")
-                k.id == "LANG" && vietnamese -> Color.parseColor("#0EA5E9")
-                k.isAccent -> Color.parseColor("#CBD5E1")
-                else -> Color.WHITE
+            val shiftOn = k.spec.id == KeyIds.SHIFT && shift != Shift.OFF
+            val container = when {
+                k.spec.role == KeyRole.ENTER || shiftOn -> palette.primary
+                k.spec.role == KeyRole.MODIFIER -> palette.modifier
+                else -> palette.key
             }
-            canvas.drawRoundRect(k.rect, radius, radius, keyPaint)
+            val content = when {
+                k.spec.role == KeyRole.ENTER || shiftOn -> palette.onPrimary
+                k.spec.role == KeyRole.MODIFIER -> palette.onModifier
+                else -> palette.onKey
+            }
+            fill.color = if (k.spec.id in pressed) palette.pressed(container, content) else container
+            // Letters use a small corner; wide function keys are full pills.
+            val radius = if (k.spec.role == KeyRole.LETTER) 8 * density else (k.bottom - k.top) / 2
+            canvas.drawRoundRect(k.left, k.top, k.right, k.bottom, radius, radius, fill)
 
-            textPaint.color = if (active || (k.id == "LANG" && vietnamese)) Color.WHITE else Color.parseColor("#0F172A")
-            val textY = k.rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
-            val shown = if (k.id == "LANG") { if (vietnamese) "VI" else "EN" } else k.label
-            canvas.drawText(shown, k.rect.centerX(), textY, textPaint)
+            val cx = (k.left + k.right) / 2
+            val cy = (k.top + k.bottom) / 2
+            val icon = iconOf(k.spec)
+            if (icon != 0) {
+                drawIcon(canvas, icon, cx, cy, content)
+                continue
+            }
+            val label = labelOf(k.spec)
+            text.color = if (k.spec.role == KeyRole.SPACE) palette.hint else content
+            text.typeface = if (k.spec.role == KeyRole.MODIFIER && label.length > 1) medium else regular
+            text.textSize = density * when {
+                k.spec.role == KeyRole.SPACE -> 14f
+                label.length > 1 -> 15f
+                else -> 23f
+            }
+            canvas.drawText(label, cx, cy - (text.descent() + text.ascent()) / 2f, text)
+            k.spec.alt?.let {
+                text.color = palette.hint
+                text.textSize = 11f * density
+                canvas.drawText(it, k.right - 7 * density, k.top + 13 * density, text)
+            }
         }
     }
 
-    private fun hitTest(x: Float, y: Float): KeyRect? {
-        var best: KeyRect? = null
-        var bestDist = Float.MAX_VALUE
-        for (k in keys) {
-            if (k.rect.contains(x, y)) return k
-            val dx = (k.rect.centerX() - x)
-            val dy = (k.rect.centerY() - y)
-            val dist = dx * dx + dy * dy
-            if (dist < bestDist) {
-                bestDist = dist
-                best = k
-            }
-        }
-        return best
+    private fun drawIcon(canvas: Canvas, id: Int, cx: Float, cy: Float, color: Int) {
+        val icon = icons.getOrPut(id) { context.getDrawable(id)!!.mutate() }
+        val half = (12 * density).toInt()
+        icon.setTint(color)
+        icon.setBounds(cx.toInt() - half, cy.toInt() - half, cx.toInt() + half, cy.toInt() + half)
+        icon.draw(canvas)
     }
+
+    private fun keyAt(x: Float, y: Float): PlacedKey? = keys.minByOrNull { it.distance(x, y) }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val actionIndex = event.actionIndex
-        val pointerId = event.getPointerId(actionIndex)
+        val index = event.actionIndex
+        val pointer = event.getPointerId(index)
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                val hit = hitTest(event.getX(actionIndex), event.getY(actionIndex)) ?: return true
-                router.pointerDown(pointerId, hit.id)
-                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                if (hit.id == "⌫") {
-                    backspaceHeld = true
-                    listener.onBackspace()
-                    handler.postDelayed(backspaceRepeat, 380L)
-                } else if (hit.id == " ") {
-                    spaceStartX = event.getX(actionIndex)
-                    spaceCursorMoved = false
-                }
-                invalidate()
-                return true
-            }
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN ->
+                keyAt(event.getX(index), event.getY(index))?.let { press(pointer, it, event.getX(index)) }
             MotionEvent.ACTION_MOVE -> {
-                val spacePtr = event.findPointerIndex(pointerId)
-                if (spacePtr >= 0 && router.currentHighlights().contains(" ")) {
-                    val dx = event.getX(spacePtr) - spaceStartX
-                    val step = 18f * resources.displayMetrics.density
-                    if (abs(dx) >= step) {
-                        val move = (dx / step).toInt()
-                        listener.onMoveCursor(move)
-                        spaceStartX = event.getX(spacePtr)
-                        spaceCursorMoved = true
-                    }
-                }
-                return true
+                val at = event.findPointerIndex(spacePointer)
+                if (at >= 0) dragSpace(event.getX(at))
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                val keyId = router.pointerUp(pointerId)
-                if (keyId == "⌫") {
-                    backspaceHeld = false
-                    handler.removeCallbacks(backspaceRepeat)
-                } else if (keyId != null) {
-                    dispatchKey(keyId)
-                }
-                invalidate()
-                return true
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                backspaceHeld = false
-                handler.removeCallbacks(backspaceRepeat)
-                router.cancelAll()
-                invalidate()
-                return true
-            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> release(pointer)
+            MotionEvent.ACTION_CANCEL -> cancelTouches()
+            else -> return super.onTouchEvent(event)
         }
-        return super.onTouchEvent(event)
+        invalidate()
+        return true
+    }
+
+    private fun press(pointer: Int, key: PlacedKey, x: Float) {
+        router.pointerDown(pointer, key.spec.id)
+        performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        when {
+            key.spec.id == KeyIds.DELETE -> {
+                backspaceHeld = true
+                listener.onBackspace()
+                handler.postDelayed(backspaceRepeat, 380L)
+            }
+            key.spec.role == KeyRole.SPACE -> {
+                spacePointer = pointer
+                spaceStartX = x
+                spaceCursorMoved = false
+            }
+            key.spec.role == KeyRole.LETTER -> showPreview(pointer, key)
+        }
+    }
+
+    private fun dragSpace(x: Float) {
+        val step = 14f * density
+        val dx = x - spaceStartX
+        if (abs(dx) < step) return
+        val move = (dx / step).toInt()
+        listener.onMoveCursor(move)
+        spaceStartX += move * step
+        spaceCursorMoved = true
+    }
+
+    private fun release(pointer: Int) {
+        val id = router.pointerUp(pointer) ?: return
+        val alt = if (pointer == previewPointer && altArmed) keys.firstOrNull { it.spec.id == id }?.spec?.alt else null
+        if (pointer == previewPointer) hidePreview()
+        val moved = pointer == spacePointer && spaceCursorMoved
+        if (pointer == spacePointer) spacePointer = -1
+        when {
+            id == KeyIds.DELETE -> stopDeleting()
+            alt != null -> listener.onLiteral(alt)
+            !moved -> dispatchKey(id)
+        }
+    }
+
+    private fun cancelTouches() {
+        stopDeleting()
+        hidePreview()
+        spacePointer = -1
+        router.cancelAll()
+    }
+
+    private fun stopDeleting() {
+        backspaceHeld = false
+        handler.removeCallbacks(backspaceRepeat)
+    }
+
+    private fun showPreview(pointer: Int, key: PlacedKey) {
+        hidePreview()
+        previewPointer = pointer
+        if (key.spec.alt != null) handler.postDelayed(showAlt, LONG_PRESS_MS)
+        if (windowToken == null) return
+        val w = (key.right - key.left + 12 * density).toInt()
+        val h = (56 * density).toInt()
+        previewLabel.text = labelOf(key.spec)
+        previewLabel.setTextColor(palette.onKey)
+        previewLabel.textSize = 28f
+        preview.width = w
+        preview.height = h
+        val origin = IntArray(2).also(::getLocationInWindow)
+        val x = origin[0] + ((key.left + key.right) / 2 - w / 2f).toInt().coerceIn(0, width - w)
+        preview.showAtLocation(this, Gravity.NO_GRAVITY, x, origin[1] + key.top.toInt() - h - (4 * density).toInt())
+    }
+
+    private fun hidePreview() {
+        handler.removeCallbacks(showAlt)
+        previewPointer = -1
+        altArmed = false
+        if (preview.isShowing) preview.dismiss()
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelTouches()
+        super.onDetachedFromWindow()
     }
 
     private fun dispatchKey(id: String) {
         when (id) {
-            "⇧" -> {
-                shifted = !shifted
-                rebuildLayout(width.toFloat(), height.toFloat())
-            }
-            "MODE" -> {
-                symbolsMode = !symbolsMode
-                rebuildLayout(width.toFloat(), height.toFloat())
-            }
-            "LANG" -> listener.onToggleLanguage()
-            "↵" -> listener.onEnter()
-            " " -> if (!spaceCursorMoved) listener.onCharacter(' ')
-            else -> if (id.length == 1) {
-                val ch = if (!symbolsMode && shifted && id[0].isLetter()) id[0].uppercaseChar() else id[0]
-                listener.onCharacter(ch)
-                if (shifted) {
-                    shifted = false
-                    rebuildLayout(width.toFloat(), height.toFloat())
-                }
+            KeyIds.SHIFT -> toggleShift()
+            KeyIds.SYMBOLS -> showPage(KeyLayout.Page.SYMBOLS)
+            KeyIds.MORE_SYMBOLS -> showPage(KeyLayout.Page.MORE_SYMBOLS)
+            KeyIds.LETTERS -> showPage(KeyLayout.Page.LETTERS)
+            KeyIds.LANGUAGE -> listener.onToggleLanguage()
+            KeyIds.ENTER -> listener.onEnter()
+            else -> {
+                val ch = id[0]
+                listener.onCharacter(if (shift != Shift.OFF) ch.uppercaseChar() else ch)
+                if (shift == Shift.ONCE && ch.isLetter()) shift = Shift.OFF
+                // Like other phone keyboards, a space after symbols goes back to letters.
+                if (ch == ' ' && page != KeyLayout.Page.LETTERS) showPage(KeyLayout.Page.LETTERS)
             }
         }
+    }
+
+    private fun toggleShift() {
+        val now = SystemClock.uptimeMillis()
+        shift = when {
+            shift == Shift.ONCE && now - lastShiftAt < DOUBLE_TAP_MS -> Shift.LOCKED
+            shift == Shift.OFF -> Shift.ONCE
+            else -> Shift.OFF
+        }
+        lastShiftAt = now
+    }
+
+    private companion object {
+        const val ROWS = 4
+        const val PAD_TOP = 2f
+        const val PAD_BOTTOM = 4f
+        const val PAD_SIDE = 3f
+        const val LONG_PRESS_MS = 350L
+        const val DOUBLE_TAP_MS = 350L
     }
 }

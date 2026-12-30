@@ -6,6 +6,8 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.widget.LinearLayout
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import io.github.thebinh9905.vitek.core.InputConnectionAdapter
 import io.github.thebinh9905.vitek.core.VitekCoreBridge
 import io.github.thebinh9905.vitek.smart.Edition
@@ -27,6 +29,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
     private var showSuggestions = false
     private var incognitoOrSensitive = false
     private var smart: SmartKeyboard? = null
+    private var fieldInfo: EditorInfo? = null
 
     override val service: InputMethodService get() = this
     override val appConnection: InputConnection? get() = currentInputConnection
@@ -41,6 +44,18 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
         directState.reset()
         clearSuggestions()
     }
+
+    override fun onCaptureChanged() {
+        if (!::keyPlane.isInitialized) return
+        val capturing = smart?.captureConnection != null
+        keyPlane.setEnterAction(if (capturing) KeyPlaneView.EnterAction.SEND else enterActionOf(fieldInfo))
+    }
+
+    override fun setKeysVisible(visible: Boolean) {
+        if (::keyPlane.isInitialized) keyPlane.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    override val keysHeight: Int get() = if (::keyPlane.isInitialized) keyPlane.preferredHeight() else 0
 
     override fun onCreate() {
         super.onCreate()
@@ -57,13 +72,27 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
     }
 
     override fun onCreateInputView(): View {
+        val palette = KeyboardPalette(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(palette.board)
+            // Edge-to-edge windows (targetSdk 35) draw behind the navigation bar.
+            setOnApplyWindowInsetsListener { v, insets ->
+                val bars = WindowInsetsCompat.toWindowInsetsCompat(insets, v)
+                    .getInsets(WindowInsetsCompat.Type.navigationBars())
+                v.setPadding(bars.left, 0, bars.right, bars.bottom)
+                insets
+            }
         }
-        stripView = SuggestionStripView(this) { _, cand -> acceptCandidate(cand) }
+        window?.window?.let { w ->
+            @Suppress("DEPRECATION") // Still needed below Android 15.
+            w.navigationBarColor = palette.board
+            WindowCompat.getInsetsController(w, w.decorView).isAppearanceLightNavigationBars = !palette.dark
+        }
+        stripView = SuggestionStripView(this, palette) { _, cand -> acceptCandidate(cand) }
         stripView.visibility = if (showSuggestions) View.VISIBLE else View.GONE
-        keyPlane = KeyPlaneView(this, this)
-        smart?.let { root.addView(it.createView()) }
+        keyPlane = KeyPlaneView(this, palette, this)
+        smart?.let { root.addView(it.createView(palette)) }
         root.addView(stripView)
         root.addView(keyPlane)
         return root
@@ -72,6 +101,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         directState.reset()
+        fieldInfo = info
         val b = bridge ?: return
         val prefs = getSharedPreferences("vitek_backup_v1", MODE_PRIVATE)
         b.setVocabularyPacks(prefs.getString("vocabulary_packs", "") ?: "")
@@ -81,6 +111,8 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
         b.setVietnamese(effective)
         if (::keyPlane.isInitialized) {
             keyPlane.setVietnamese(effective)
+            keyPlane.setEnterAction(enterActionOf(info))
+            if (!restarting) keyPlane.reset()
         }
         smart?.onStartInput(info, allowed = !incognitoOrSensitive, restarting = restarting)
         updateSuggestions()
@@ -130,8 +162,33 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
             smart?.onSubmit()
             return
         }
-        ic.commitText("\n", 1)
         clearSuggestions()
+        val action = editorActionOf(fieldInfo)
+        if (action == null) ic.commitText("\n", 1) else ic.performEditorAction(action)
+    }
+
+    override fun onLiteral(text: String) {
+        commitPendingWord()
+        typingConnection?.commitText(text, 1)
+    }
+
+    /** The action the field asks Enter to perform, or null when Enter should insert a line break. */
+    private fun editorActionOf(info: EditorInfo?): Int? {
+        val options = info?.imeOptions ?: return null
+        if (options and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) return null
+        return when (val action = options and EditorInfo.IME_MASK_ACTION) {
+            EditorInfo.IME_ACTION_NONE, EditorInfo.IME_ACTION_UNSPECIFIED -> null
+            else -> action
+        }
+    }
+
+    private fun enterActionOf(info: EditorInfo?) = when (editorActionOf(info)) {
+        EditorInfo.IME_ACTION_GO -> KeyPlaneView.EnterAction.GO
+        EditorInfo.IME_ACTION_SEARCH -> KeyPlaneView.EnterAction.SEARCH
+        EditorInfo.IME_ACTION_SEND -> KeyPlaneView.EnterAction.SEND
+        EditorInfo.IME_ACTION_NEXT -> KeyPlaneView.EnterAction.NEXT
+        EditorInfo.IME_ACTION_DONE -> KeyPlaneView.EnterAction.DONE
+        else -> KeyPlaneView.EnterAction.NEW_LINE
     }
 
     override fun onToggleLanguage() {

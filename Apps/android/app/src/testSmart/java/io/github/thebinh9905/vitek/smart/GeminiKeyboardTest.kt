@@ -20,6 +20,7 @@ import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.widget.EditText
 import android.widget.TextView
+import io.github.thebinh9905.vitek.ime.KeyLayout
 import io.github.thebinh9905.vitek.ime.KeyPlaneView
 import io.github.thebinh9905.vitek.ime.VitekInputMethodService
 import org.junit.After
@@ -114,17 +115,18 @@ class GeminiKeyboardTest {
 
     private fun type(keys: String) = keys.forEach(service::onCharacter)
 
-    private fun visible(v: View = root): List<TextView> = when {
+    private fun visible(v: View = root): List<View> = when {
         v.visibility != View.VISIBLE -> emptyList()
         v is ViewGroup -> (0 until v.childCount).flatMap { visible(v.getChildAt(it)) }
-        v is TextView -> listOf(v)
-        else -> emptyList()
+        else -> listOf(v)
     }
 
-    private fun shows(text: String) = visible().any { it.text.toString().contains(text) }
+    private val View.name get() = ((this as? TextView)?.text ?: contentDescription ?: "").toString()
+
+    private fun shows(text: String) = visible().any { it.name.contains(text) }
 
     private fun tap(label: String) {
-        visible().first { it.text.toString() == label }.performClick()
+        visible().first { it.name == label }.performClick()
     }
 
     private fun await(done: () -> Boolean) {
@@ -133,7 +135,7 @@ class GeminiKeyboardTest {
             if (done()) return
             Thread.sleep(10)
         }
-        throw AssertionError("Timed out; visible: ${visible().map { it.text }}")
+        throw AssertionError("Timed out; visible: ${visible().map { it.name }}")
     }
 
     private fun sent(): GeminiRequest = requests.poll(3, TimeUnit.SECONDS)!!
@@ -154,7 +156,7 @@ class GeminiKeyboardTest {
         type("chaof ")
         assertEquals("chào ", field.text)
         screenshot("1-toolbar")
-        tap("✦ Hỏi Gemini")
+        tap("Hỏi Gemini")
         type("dichj tuwf xin chaof")
         screenshot("2-panel")
         service.onEnter()
@@ -173,9 +175,8 @@ class GeminiKeyboardTest {
         field.set("Alo toi di hoc nhe", 4, 14)
         tap("Sửa lỗi")
         assertTrue(sent().userText.contains("<tai_lieu>\ntoi di hoc\n</tai_lieu>"))
-        await { shows("Thay thế") }
-        screenshot("3-answer")
-        tap("Thay thế")
+        await { shows("Dùng bản này") }
+        tap("Dùng bản này")
         assertEquals("Alo Kết quả nhe", field.text)
     }
 
@@ -184,8 +185,8 @@ class GeminiKeyboardTest {
         field.set("toi di hoc")
         tap("Viết lại")
         assertTrue(sent().userText.contains("toi di hoc"))
-        await { shows("Thay thế") }
-        tap("Thay thế")
+        await { shows("Dùng bản này") }
+        tap("Dùng bản này")
         assertEquals("Kết quả", field.text)
     }
 
@@ -193,9 +194,9 @@ class GeminiKeyboardTest {
     fun replaceRefusesWhenTheFieldChanged() {
         field.set("toi di hoc")
         tap("Viết lại")
-        await { shows("Thay thế") }
+        await { shows("Dùng bản này") }
         field.set("nội dung khác")
-        tap("Thay thế")
+        tap("Dùng bản này")
         assertEquals("nội dung khác", field.text)
         assertTrue(shows("đã thay đổi"))
     }
@@ -242,9 +243,9 @@ class GeminiKeyboardTest {
     @Test
     fun geminiIsHiddenForPasswordAndIncognito() {
         start(id = 2, type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        assertFalse(shows("Gemini"))
+        assertFalse(shows("Hỏi Gemini"))
         start(id = 3, options = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
-        assertFalse(shows("Gemini"))
+        assertFalse(shows("Hỏi Gemini"))
         start(id = 4)
         assertTrue(shows("Gemini"))
     }
@@ -267,12 +268,12 @@ class GeminiKeyboardTest {
     fun clipboardIsUsedButNeverWhenMarkedSensitive() {
         val clipboard = service.getSystemService(ClipboardManager::class.java)
         clipboard.setPrimaryClip(ClipData.newPlainText("", "tin nhắn"))
-        tap("✦ Hỏi Gemini")
+        tap("Hỏi Gemini")
         tap("Clipboard")
         tap("Tóm tắt")
         assertTrue(sent().userText.contains("tin nhắn"))
         await { shows("Hỏi mới") }
-        assertFalse(shows("Thay thế"))
+        assertFalse(shows("Dùng bản này"))
         tap("Hỏi mới")
         clipboard.setPrimaryClip(
             ClipData.newPlainText("", "mat-khau").apply {
@@ -300,7 +301,7 @@ class GeminiKeyboardTest {
         start(id = 2, type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         assertNull(smart.captureConnection)
         start(id = 3)
-        assertTrue(shows("✓ Nội dung nhận"))
+        assertTrue(visible().first { it.name == "Nội dung nhận" }.isSelected)
     }
 
     @Test
@@ -317,5 +318,59 @@ class GeminiKeyboardTest {
         start()
         assertFalse(shows("Gemini đang tắt"))
         assertNotNull(smart.captureConnection)
+    }
+
+    @Test
+    fun undoRestoresTheOriginal() {
+        field.set("Alo toi di hoc nhe", 4, 14)
+        tap("Sửa lỗi")
+        await { shows("Dùng bản này") }
+        tap("Dùng bản này")
+        tap("Hoàn tác")
+        assertEquals("Alo toi di hoc nhe", field.text)
+        assertFalse(shows("Hoàn tác"))
+    }
+
+    @Test
+    fun anotherStyleReusesTheOriginalText() {
+        field.set("toi di hoc")
+        tap("Viết lại")
+        sent()
+        await { shows("Dùng bản này") }
+        tap("Trang trọng")
+        val second = sent().userText
+        assertTrue(second.contains("<tai_lieu>\ntoi di hoc\n</tai_lieu>"))
+        assertFalse(second.contains("Kết quả"))
+    }
+
+    @Test
+    fun resultTakesThePlaceOfTheKeysUntilThePromptIsTapped() {
+        val keys = visible().first { it is KeyPlaneView }
+        field.set("abc")
+        tap("Viết lại")
+        await { shows("Dùng bản này") }
+        assertEquals(View.GONE, keys.visibility)
+        visible().first { it is PromptField }.performClick()
+        assertEquals(View.VISIBLE, keys.visibility)
+        tap("Đóng Gemini")
+        assertEquals(View.VISIBLE, keys.visibility)
+    }
+
+    @Test
+    fun longPressDigitIsNotReadAsAVniTone() {
+        type("ma")
+        service.onLiteral("1")
+        assertEquals("ma1", field.text)
+    }
+
+    @Test
+    fun keysFillTheRowAndSplitOnWideScreens() {
+        for (page in KeyLayout.Page.entries) {
+            val placed = KeyLayout.place(page, 400f, 224f, 5f, 9f, 0f)
+            assertTrue(placed.all { it.left >= 0f && it.right <= 400f && it.right > it.left })
+        }
+        val split = KeyLayout.place(KeyLayout.Page.LETTERS, 800f, 224f, 5f, 9f, 72f).associateBy { it.spec.id }
+        assertTrue(split.getValue("y").left - split.getValue("t").right >= 72f)
+        assertTrue(split.getValue("g").right - split.getValue("g").left < 80f)
     }
 }

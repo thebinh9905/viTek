@@ -12,11 +12,14 @@ Hai bản không dùng GMS/Firebase, cài song song được, và việc gõ ti�
 
 ## Gemini trong viTek Smart
 1. Mở viTek Smart, thẻ *Cài đặt*, bật **Dùng Gemini trên bàn phím** và dán khóa từ [Google AI Studio](https://aistudio.google.com/apikey).
-2. Trên bàn phím, bấm **✦ Hỏi Gemini** để gõ câu hỏi, hoặc bấm thẳng một việc: sửa lỗi, viết lại, đổi giọng, rút gọn, dịch, tóm tắt, soạn trả lời, trích dữ liệu.
+2. Trên bàn phím, bấm biểu tượng Gemini ở đầu thanh công cụ để gõ câu hỏi, hoặc bấm thẳng một việc: sửa lỗi, viết lại, đổi giọng, rút gọn, dịch, tóm tắt, soạn trả lời, trích dữ liệu.
 3. Nguồn nội dung: đoạn chọn, cả ô nhập, clipboard, một ảnh, hoặc nội dung chia sẻ từ ứng dụng khác qua *Gửi tới bàn phím viTek*.
-4. Xem kết quả rồi bấm **Thay thế**, **Chèn** hoặc **Sao chép**. viTek không tự chèn, và không thay thế nếu văn bản gốc đã đổi.
+4. Xem kết quả rồi bấm **Dùng bản này** (thay bản gốc, có **Hoàn tác**), **Chèn** hoặc sao chép. Chọn kiểu khác hoặc gõ yêu cầu để chỉnh tiếp. viTek không tự chèn, và không thay thế nếu văn bản gốc đã đổi.
 
 Mã nằm trong `app/src/smart/`: `GeminiKeyboard` (điều khiển), `GeminiPanelView` + `PromptField` (giao diện), `GeminiClient` (Interactions API, `store: false`), `GeminiSettings` (khóa mã hoá bằng Android Keystore). `app/src/main/` chỉ biết giao diện `SmartKeyboard`. Quyền riêng tư: [PRIVACY.md](../../PRIVACY.md), mục 8.
+
+## Thiết kế
+Bàn phím và ứng dụng dùng chung bảng màu Material 3 (`ui/VitekTheme.kt`): màu động theo hình nền từ Android 12, bảng xanh dự phòng cho máy cũ, có giao diện tối. Bố cục phím theo thói quen Gboard: ký hiệu khi giữ phím, phím nổi, chạm đúp Shift để khóa chữ hoa, phím Enter đổi theo ô nhập. Để xuất ảnh kiểm tra giao diện, đặt `VITEK_SCREENSHOT_DIR` rồi chạy `scripts/verify_android_app.sh`.
 
 ## Cấu trúc
 - `core-jni/`: cầu nối C11 JNI (`vitek_jni.c`, `-Wall -Wextra -Werror`, `-Wl,-z,max-page-size=16384`) + `CMakeLists.txt` + test JVM (`VitekJniSmokeTest.java`).

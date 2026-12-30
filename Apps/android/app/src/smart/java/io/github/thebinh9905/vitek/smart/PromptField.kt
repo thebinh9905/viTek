@@ -2,11 +2,11 @@ package io.github.thebinh9905.vitek.smart
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.text.Editable
 import android.text.InputType
 import android.text.Selection
+import android.view.MotionEvent
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.ExtractedTextRequest
@@ -17,8 +17,8 @@ import android.widget.EditText
  * Prompt box inside the keyboard window. An IME window never takes focus, so the field exposes its own
  * [InputConnection] for the typing engine to write to and draws the caret itself.
  */
-class PromptField(context: Context) : EditText(context) {
-    private val caret = Paint().apply { color = Color.parseColor("#0EA5E9") }
+class PromptField(context: Context, caretColor: Int) : EditText(context) {
+    private val caret = Paint().apply { color = caretColor }
 
     var capturing = false
         set(value) {
@@ -43,6 +43,15 @@ class PromptField(context: Context) : EditText(context) {
         isFocusableInTouchMode = false
         isLongClickable = false
         maxLines = 3
+    }
+
+    /** Without focus EditText does not move its caret on tap, so do it here. */
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_UP) {
+            Selection.setSelection(text, getOffsetForPosition(event.x, event.y).coerceIn(0, text.length))
+            invalidate()
+        }
+        return super.onTouchEvent(event)
     }
 
     fun moveCaret(delta: Int) {

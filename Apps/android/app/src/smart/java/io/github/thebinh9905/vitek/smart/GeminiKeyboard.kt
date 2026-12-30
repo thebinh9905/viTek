@@ -12,6 +12,9 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
+import android.widget.Toast
+import io.github.thebinh9905.vitek.R
+import io.github.thebinh9905.vitek.ime.KeyboardPalette
 import io.github.thebinh9905.vitek.ui.MainActivity
 import java.util.concurrent.Executors
 
@@ -31,8 +34,11 @@ class GeminiKeyboard(
         { key, model -> GeminiClient(key, model).let { c -> GeminiTransport(c::stream) } }
 ) : SmartKeyboard, GeminiPanelView.Listener {
 
-    private enum class Source(val label: String) {
-        SELECTION("Đoạn chọn"), FIELD("Cả ô nhập"), CLIPBOARD("Clipboard"), RECEIVED("Nội dung nhận")
+    private enum class Source(val label: String, val icon: Int) {
+        SELECTION("Đoạn chọn", R.drawable.ic_text_select_start),
+        FIELD("Cả ô nhập", R.drawable.ic_subject),
+        CLIPBOARD("Clipboard", R.drawable.ic_content_paste),
+        RECEIVED("Nội dung nhận", R.drawable.ic_inbox)
     }
 
     /** Text given to Gemini. Only SELECTION and FIELD can later be replaced in place. */
@@ -43,6 +49,7 @@ class GeminiKeyboard(
         val instruction: String,
         val material: Material?,
         val image: GeminiImage?,
+        val action: GeminiAction? = null,
         val draft: String? = null,
         val refinement: String? = null
     ) {
@@ -64,13 +71,16 @@ class GeminiKeyboard(
     private var job: Job? = null
     private var call: GeminiCall? = null
 
+    /** The last in-place replacement, as (original, replacement). */
+    private var undo: Pair<String, String>? = null
+
     override val captureConnection: InputConnection?
         get() = view?.prompt?.takeIf { it.capturing }?.connection
 
-    override fun createView(): View {
+    override fun createView(palette: KeyboardPalette): View {
         stopRequest()
         state = PanelState()
-        return GeminiPanelView(context, this).also {
+        return GeminiPanelView(context, palette, this).also {
             view = it
             it.show(allowed)
         }
@@ -79,7 +89,10 @@ class GeminiKeyboard(
     override fun onStartInput(info: EditorInfo?, allowed: Boolean, restarting: Boolean) {
         this.allowed = allowed
         val key = info?.let { "${it.packageName}/${it.fieldId}/${it.inputType}" }
-        if (!allowed || (!restarting && key != fieldKey)) close()
+        if (!allowed || (!restarting && key != fieldKey)) {
+            undo = null
+            close()
+        }
         fieldKey = key
         view?.show(allowed)
         if (!allowed) return
@@ -122,13 +135,39 @@ class GeminiKeyboard(
         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    override fun onAddImage() {
+        if (setupMessage() != null) {
+            open()
+            return
+        }
+        context.startActivity(Intent(context, ImagePickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    override fun onPromptTap() = update { copy(typing = true) }
+
+    override fun onUndo() {
+        val (original, replacement) = undo ?: return
+        undo = null
+        val ic = host.appConnection
+        host.commitPendingWord()
+        val intact = ic != null && selectedText().isNullOrEmpty() &&
+            ic.getTextBeforeCursor(replacement.length, 0)?.toString() == replacement
+        if (ic != null && intact) {
+            ic.beginBatchEdit()
+            ic.deleteSurroundingText(replacement.length, 0)
+            ic.commitText(original, 1)
+            ic.endBatchEdit()
+        } else {
+            Toast.makeText(context, "Văn bản đã đổi nên không hoàn tác được.", Toast.LENGTH_SHORT).show()
+        }
+        update { copy(canUndo = false) }
+    }
+
     override fun onSource(id: String) {
         if (state.busy) return
         when (id) {
             IMAGE -> if (image != null) image = null else {
-                context.startActivity(
-                    Intent(context, ImagePickActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+                onAddImage()
                 return
             }
             else -> Source.valueOf(id).let { source = if (source == it) null else it }
@@ -137,10 +176,19 @@ class GeminiKeyboard(
     }
 
     override fun onAction(action: GeminiAction) {
-        if (state.busy) return
         if (!state.open) open()
         if (state.setupMessage != null) return
         host.commitPendingWord()
+        // Another style after a result works on the same original, or on the answer to a question.
+        job?.let { last ->
+            val material = when {
+                last.material != null || last.image != null -> last.material
+                state.answer.isNotEmpty() && !state.busy -> Material(Source.RECEIVED, state.answer)
+                else -> return
+            }
+            start(Job(action.instruction, material, last.image, action))
+            return
+        }
         // With nothing picked, use the selection, then the attached image, then the whole field.
         val chosen = source ?: when {
             !selectedText().isNullOrEmpty() -> Source.SELECTION
@@ -149,7 +197,7 @@ class GeminiKeyboard(
         }
         val material = chosen?.let { readMaterial(it) ?: return }
         source = chosen
-        start(Job(action.instruction, material, image))
+        start(Job(action.instruction, material, image, action))
     }
 
     override fun onSend() {
@@ -164,7 +212,7 @@ class GeminiKeyboard(
         val previous = job
         if (previous != null && state.hasAnswer) {
             prompt.clear()
-            start(Job(previous.instruction, previous.material, previous.image, state.answer, typed))
+            start(Job(previous.instruction, previous.material, previous.image, previous.action, state.answer, typed))
             return
         }
         val material = source?.let { readMaterial(it) ?: return }
@@ -180,7 +228,7 @@ class GeminiKeyboard(
     override fun onNewQuestion() {
         job = null
         refresh()
-        update { copy(answer = "", canReplace = false, canRetry = false) }
+        update { copy(answer = "", action = null, typing = true, canReplace = false, canRetry = false) }
     }
 
     override fun onRetry() {
@@ -217,7 +265,10 @@ class GeminiKeyboard(
             Source.FIELD -> replaceField(ic, material.text, state.answer)
             else -> false
         }
-        if (replaced) close() else {
+        if (replaced) {
+            undo = material.text to state.answer
+            close()
+        } else {
             update { copy(status = "Văn bản gốc đã thay đổi nên viTek không thay thế. Hãy dùng Chèn hoặc Sao chép.") }
         }
     }
@@ -237,7 +288,7 @@ class GeminiKeyboard(
         val request = GeminiPrompt.build(next.instruction, next.material?.text, next.image, next.draft, next.refinement)
         val transport = transportFor(key, settings.model)
         refresh()
-        update { copy(busy = true, answer = "", status = "Gemini đang trả lời…", canReplace = false, canRetry = false) }
+        update { copy(busy = true, typing = false, action = next.action, answer = "", status = "Gemini đang trả lời…", canReplace = false, canRetry = false) }
         worker.execute {
             val failure = try {
                 transport.stream(request, current) { piece ->
@@ -345,6 +396,7 @@ class GeminiKeyboard(
         host.commitPendingWord()
         stopRequest()
         job = null
+        undo = null
         update { PanelState(open = true, setupMessage = setupMessage()) }
     }
 
@@ -356,7 +408,7 @@ class GeminiKeyboard(
         received = null
         image = null
         job = null
-        update { PanelState() }
+        update { PanelState(canUndo = undo != null) }
     }
 
     private fun setupMessage(): String? = when {
@@ -368,14 +420,16 @@ class GeminiKeyboard(
     private fun refresh() {
         val chips = Source.entries
             .filter { it != Source.RECEIVED || received != null }
-            .map { PanelState.Chip(it.name, it.label, it == source) } +
-            PanelState.Chip(IMAGE, if (image != null) "Ảnh đã chọn" else "Thêm ảnh", image != null)
+            .map { PanelState.Chip(it.name, it.label, it.icon, it == source) } +
+            PanelState.Chip(IMAGE, if (image != null) "Ảnh đã chọn" else "Thêm ảnh", R.drawable.ic_add_photo_alternate, image != null)
         update { copy(sources = chips, status = null) }
     }
 
     private fun update(change: PanelState.() -> PanelState) {
         state = state.change()
-        view?.render(state)
+        view?.render(state, host.keysHeight)
+        host.setKeysVisible(!state.open || state.typing || state.setupMessage != null)
+        host.onCaptureChanged()
     }
 
     private fun View.show(visible: Boolean) {

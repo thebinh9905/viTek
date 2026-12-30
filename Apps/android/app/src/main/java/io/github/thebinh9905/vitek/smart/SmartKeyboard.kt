@@ -4,6 +4,7 @@ import android.inputmethodservice.InputMethodService
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import io.github.thebinh9905.vitek.ime.KeyboardPalette
 
 /**
  * Seam between the offline keyboard and the optional Smart edition.
@@ -13,7 +14,7 @@ interface SmartKeyboard {
     /** Non-null while typed keys must go to the prompt box instead of the host app. */
     val captureConnection: InputConnection?
 
-    fun createView(): View
+    fun createView(palette: KeyboardPalette): View
     fun onStartInput(info: EditorInfo?, allowed: Boolean, restarting: Boolean)
     fun onSubmit()
     fun onMoveCursor(delta: Int)
@@ -28,4 +29,13 @@ interface SmartKeyboardHost {
 
     /** Commits the word being composed; must run before the typing target changes. */
     fun commitPendingWord()
+
+    /** Called when [SmartKeyboard.captureConnection] may have changed. */
+    fun onCaptureChanged()
+
+    /** Hides the keys while the Smart panel shows a result in their place. */
+    fun setKeysVisible(visible: Boolean)
+
+    /** Height of the key area in pixels, so a panel can fill the same space. */
+    val keysHeight: Int
 }

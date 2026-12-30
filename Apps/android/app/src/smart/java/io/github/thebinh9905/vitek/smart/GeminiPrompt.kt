@@ -1,18 +1,21 @@
 package io.github.thebinh9905.vitek.smart
 
+import io.github.thebinh9905.vitek.R
+
 /** One-tap text actions. [instruction] is what Gemini is asked to do with the material. */
-enum class GeminiAction(val label: String, val instruction: String) {
-    FIX("Sửa lỗi", "Sửa lỗi chính tả, dấu câu và ngữ pháp. Giữ nguyên ngôn ngữ, ý và giọng văn."),
-    REWRITE("Viết lại", "Viết lại cho rõ ràng, tự nhiên hơn. Giữ nguyên ngôn ngữ và ý."),
-    FORMAL("Trang trọng", "Viết lại bằng giọng lịch sự, trang trọng. Giữ nguyên ngôn ngữ và ý."),
-    FRIENDLY("Thân thiện", "Viết lại bằng giọng thân thiện, gần gũi. Giữ nguyên ngôn ngữ và ý."),
-    SHORTEN("Rút gọn", "Rút gọn còn khoảng một nửa, giữ các ý chính và ngôn ngữ gốc."),
-    TO_ENGLISH("Dịch sang Anh", "Dịch sang tiếng Anh tự nhiên."),
-    TO_VIETNAMESE("Dịch sang Việt", "Dịch sang tiếng Việt tự nhiên, có đầy đủ dấu."),
-    SUMMARIZE("Tóm tắt", "Tóm tắt các ý chính bằng tiếng Việt, mỗi ý một dòng."),
-    REPLY("Soạn trả lời", "Soạn một câu trả lời phù hợp cho tin nhắn này, cùng ngôn ngữ với tin nhắn."),
+enum class GeminiAction(val label: String, val icon: Int, val instruction: String) {
+    FIX("Sửa lỗi", R.drawable.ic_spellcheck, "Sửa lỗi chính tả, dấu câu và ngữ pháp. Giữ nguyên ngôn ngữ, ý và giọng văn."),
+    REWRITE("Viết lại", R.drawable.ic_edit_note, "Viết lại cho rõ ràng, tự nhiên hơn. Giữ nguyên ngôn ngữ và ý."),
+    FORMAL("Trang trọng", R.drawable.ic_business_center, "Viết lại bằng giọng lịch sự, trang trọng. Giữ nguyên ngôn ngữ và ý."),
+    FRIENDLY("Thân thiện", R.drawable.ic_mood, "Viết lại bằng giọng thân thiện, gần gũi. Giữ nguyên ngôn ngữ và ý."),
+    SHORTEN("Rút gọn", R.drawable.ic_short_text, "Rút gọn còn khoảng một nửa, giữ các ý chính và ngôn ngữ gốc."),
+    TO_ENGLISH("Dịch sang Anh", R.drawable.ic_translate, "Dịch sang tiếng Anh tự nhiên."),
+    TO_VIETNAMESE("Dịch sang Việt", R.drawable.ic_translate, "Dịch sang tiếng Việt tự nhiên, có đầy đủ dấu."),
+    SUMMARIZE("Tóm tắt", R.drawable.ic_summarize, "Tóm tắt các ý chính bằng tiếng Việt, mỗi ý một dòng."),
+    REPLY("Soạn trả lời", R.drawable.ic_quickreply, "Soạn một câu trả lời phù hợp cho tin nhắn này, cùng ngôn ngữ với tin nhắn."),
     EXTRACT(
         "Trích dữ liệu",
+        R.drawable.ic_data_object,
         "Trích các dữ liệu có trong tài liệu (tên, ngày, số tiền, số điện thoại, địa chỉ, mã số...). " +
             "Mỗi mục một dòng theo dạng \"Tên mục: giá trị\". Không đoán mục bị thiếu hoặc không đọc được."
     )

@@ -1,73 +1,59 @@
 package io.github.thebinh9905.vitek.ime
 
 import android.content.Context
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
 import android.view.Gravity
-import android.widget.HorizontalScrollView
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import io.github.thebinh9905.vitek.core.VitekCoreBridge
 
 /**
- * Compact horizontal suggestion strip showing ranked candidates, inline calculation (=teal),
- * emoji (:shortcode), and homophone fix cues (amber).
+ * Suggestion strip: up to three candidates in equal columns separated by thin dividers, the best one in
+ * medium weight. Inline results (=) and homophone fixes (✦) use the primary color.
  */
 class SuggestionStripView(
     context: Context,
+    private val palette: KeyboardPalette,
     private val onPick: (Int, VitekCoreBridge.Candidate) -> Unit
-) : HorizontalScrollView(context) {
+) : LinearLayout(context) {
 
-    private val row = LinearLayout(context).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        val pad = (6 * resources.displayMetrics.density).toInt()
-        setPadding(pad, pad / 2, pad, pad / 2)
-    }
+    private val density = resources.displayMetrics.density
 
     init {
-        isHorizontalScrollBarEnabled = false
-        setBackgroundColor(Color.parseColor("#DDE3EC"))
-        addView(row)
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setBackgroundColor(palette.board)
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val h = (42 * resources.displayMetrics.density).toInt()
-        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY))
-    }
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec((44 * density).toInt(), MeasureSpec.EXACTLY))
 
     fun render(candidates: List<VitekCoreBridge.Candidate>) {
-        row.removeAllViews()
-        val d = resources.displayMetrics.density
-        candidates.forEachIndexed { idx, cand ->
-            val pill = TextView(context).apply {
-                text = when (cand.source) {
-                    6 -> "= ${cand.text}"
-                    7 -> "✦ ${cand.text}"
-                    else -> cand.text
-                }
-                textSize = 14f
-                setTextColor(
-                    when (cand.source) {
-                        6 -> Color.parseColor("#0F766E")
-                        7 -> Color.parseColor("#B45309")
-                        else -> Color.parseColor("#0F172A")
-                    }
+        removeAllViews()
+        candidates.take(3).forEachIndexed { index, candidate ->
+            if (index > 0) {
+                addView(
+                    View(context).apply { setBackgroundColor(palette.outlineVariant) },
+                    LayoutParams((1 * density).toInt(), (20 * density).toInt())
                 )
-                background = GradientDrawable().apply {
-                    setColor(if (idx == 0) Color.WHITE else Color.parseColor("#EEF2F7"))
-                    cornerRadius = 10f * d
-                }
-                setPadding((12 * d).toInt(), (5 * d).toInt(), (12 * d).toInt(), (5 * d).toInt())
-                val lp = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-                lp.marginEnd = (6 * d).toInt()
-                layoutParams = lp
-                setOnClickListener { onPick(idx, cand) }
             }
-            row.addView(pill)
+            addView(
+                TextView(context).apply {
+                    text = when (candidate.source) {
+                        6 -> "= ${candidate.text}"
+                        7 -> "✦ ${candidate.text}"
+                        else -> candidate.text
+                    }
+                    textSize = 16f
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    typeface = Typeface.create(if (index == 0) "sans-serif-medium" else "sans-serif", Typeface.NORMAL)
+                    setTextColor(if (candidate.source == 6 || candidate.source == 7) palette.primary else palette.onKey)
+                    setOnClickListener { onPick(index, candidate) }
+                },
+                LayoutParams(0, LayoutParams.MATCH_PARENT, 1f)
+            )
         }
     }
 }

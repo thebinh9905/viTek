@@ -7,6 +7,7 @@ Mọi bản phát hành của **viTek** sử dụng quy tắc phiên bản **`YY
 ## Chưa phát hành
 
 - **Android, viTek Smart:** Ứng dụng riêng có Gemini ngay trên bàn phím: hỏi tự do, sửa lỗi, viết lại, đổi giọng, dịch, tóm tắt, soạn trả lời và trích dữ liệu từ đoạn chọn, ô nhập, clipboard, ảnh hoặc nội dung chia sẻ. Gemini mặc định tắt và dùng khóa API của người dùng. Bản viTek Android thông thường giữ nguyên **0 quyền `INTERNET`**.
+- **Android, giao diện Material 3:** Bàn phím và ứng dụng dựng lại với màu động, giao diện tối, biểu tượng Material Symbols, phím nổi, ký hiệu khi giữ phím, khóa chữ hoa, trang ký hiệu thứ hai và phím Enter đổi theo ô nhập (tìm, gửi, tiếp...).
 
 ---
 

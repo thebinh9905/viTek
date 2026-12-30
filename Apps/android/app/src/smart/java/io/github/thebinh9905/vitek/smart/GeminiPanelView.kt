@@ -1,43 +1,68 @@
 package io.github.thebinh9905.vitek.smart
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.text.TextUtils
+import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.thebinh9905.vitek.R
+import io.github.thebinh9905.vitek.ime.KeyboardPalette
 
 /** What the panel shows. The controller owns it; the view only draws it. */
 data class PanelState(
     val open: Boolean = false,
+    /** Keys are visible and the result card is compact. False gives the card the space of the keys. */
+    val typing: Boolean = true,
     val setupMessage: String? = null,
     val sources: List<Chip> = emptyList(),
+    val action: GeminiAction? = null,
     val answer: String = "",
     val status: String? = null,
     val busy: Boolean = false,
     val canReplace: Boolean = false,
-    val canRetry: Boolean = false
+    val canRetry: Boolean = false,
+    val canUndo: Boolean = false
 ) {
-    data class Chip(val id: String, val label: String, val selected: Boolean)
+    data class Chip(val id: String, val label: String, val icon: Int, val selected: Boolean)
 
     val hasAnswer get() = answer.isNotEmpty()
+
+    /** True once a request was made, so the card replaces the source choice. */
+    val hasResult get() = busy || hasAnswer || canRetry
 }
 
-/** Toolbar plus the Gemini panel shown above the keys. */
-class GeminiPanelView(context: Context, private val listener: Listener) : LinearLayout(context) {
+/**
+ * Toolbar and Gemini panel, following Material 3 components (icon buttons, filter and assist chips,
+ * filled buttons, 48dp targets) and the flow of Gboard's writing tools: pick a style, review the
+ * suggestion in a card where the keys were, then use it or describe a change.
+ */
+class GeminiPanelView(
+    context: Context,
+    private val palette: KeyboardPalette,
+    private val listener: Listener
+) : LinearLayout(context) {
     interface Listener {
         fun onOpen()
         fun onClose()
         fun onOpenSettings()
+        fun onAddImage()
+        fun onUndo()
         fun onSource(id: String)
         fun onAction(action: GeminiAction)
+        fun onPromptTap()
         fun onSend()
         fun onStop()
         fun onInsert()
@@ -47,194 +72,305 @@ class GeminiPanelView(context: Context, private val listener: Listener) : Linear
         fun onNewQuestion()
     }
 
-    private val d = resources.displayMetrics.density
-    val prompt = PromptField(context)
+    private val density = resources.displayMetrics.density
+    private val regular = Typeface.create("sans-serif", Typeface.NORMAL)
+    private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
 
-    private val toolbar = row()
+    val prompt = PromptField(context, palette.primary)
+
+    private val toolbar = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(4), 0, dp(4), 0)
+    }
+    private val undo = button("Hoàn tác", palette.modifier, palette.onModifier) { listener.onUndo() }
     private val panel = LinearLayout(context).apply { orientation = VERTICAL }
-    private val sourceRow = row()
-    private val actionRow = row()
-    private val answerText = TextView(context)
-    private val answerScroll = MaxHeightScrollView(context, (132 * d).toInt())
-    private val status = TextView(context)
-    private val resultRow = row()
-    private val send = pill("Gửi", ACCENT, Color.WHITE) { if (busy) listener.onStop() else listener.onSend() }
-    private val setup = LinearLayout(context).apply { orientation = VERTICAL }
-    private val setupText = TextView(context)
-    private val promptRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    private val title = label("Gemini", 16f, medium, palette.onKey)
+    private val sourceRow = chipRow()
     private val sourceScroll = scroller(sourceRow)
+    private val newQuestion = iconButton(R.drawable.ic_chat_add_on, "Hỏi mới") { listener.onNewQuestion() }
+    private val actionRow = chipRow()
     private val actionScroll = scroller(actionRow)
-    private val resultScroll = scroller(resultRow)
-    private val toolbarScroll = scroller(toolbar)
+    private val notice = label("", 13f, regular, palette.hint).apply { setPadding(dp(20), dp(2), dp(20), dp(6)) }
+
+    private val card = LinearLayout(context).apply {
+        orientation = VERTICAL
+        background = shape(palette.card, 20f)
+        clipToOutline = true
+    }
+    private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+        isIndeterminate = true
+        indeterminateTintList = ColorStateList.valueOf(palette.primary)
+    }
+    private val answer = label("", 16f, regular, palette.onKey).apply {
+        setPadding(dp(16), dp(14), dp(16), dp(14))
+        setLineSpacing(0f, 1.15f)
+    }
+    private val answerScroll = ScrollView(context).apply { addView(answer) }
+    private val buttons = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(4), 0, dp(12), dp(4))
+    }
+    private val copy = iconButton(R.drawable.ic_content_copy, "Sao chép") { listener.onCopy() }
+    private val retry = iconButton(R.drawable.ic_refresh, "Thử lại") { listener.onRetry() }
+    private val insert = button("Chèn", Color.TRANSPARENT, palette.primary) { listener.onInsert() }
+    private val insertFilled = button("Chèn", palette.primary, palette.onPrimary) { listener.onInsert() }
+    private val use = button("Dùng bản này", palette.primary, palette.onPrimary) { listener.onReplace() }
+
+    private val promptBox = LinearLayout(context).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = shape(palette.key, 26f)
+    }
+    private val send = ImageView(context).apply {
+        scaleType = ImageView.ScaleType.CENTER
+        background = InsetDrawable(ripple(shape(palette.primary, 20f), palette.onPrimary), dp(4))
+        imageTintList = ColorStateList.valueOf(palette.onPrimary)
+        setOnClickListener { if (busy) listener.onStop() else listener.onSend() }
+    }
+
+    private val setup = LinearLayout(context).apply {
+        orientation = VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(24), dp(4), dp(24), dp(16))
+    }
+    private val setupText = label("", 14f, regular, palette.hint).apply {
+        gravity = Gravity.CENTER
+        setPadding(0, 0, 0, dp(12))
+    }
     private var busy = false
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(Color.parseColor("#DDE3EC"))
+        setBackgroundColor(palette.board)
+        buildToolbar()
+        buildPanel()
+        render(PanelState(), 0)
+    }
 
-        toolbar.addView(pill("✦ Hỏi Gemini", ACCENT, Color.WHITE) { listener.onOpen() })
+    private fun buildToolbar() {
+        fun add(view: View) = toolbar.addView(view, LayoutParams(0, dp(48), 1f))
+        val gemini = iconButton(R.drawable.ic_auto_awesome, "Hỏi Gemini") { listener.onOpen() }
+        gemini.background = InsetDrawable(
+            ripple(shape(palette.modifier, 20f), palette.onModifier), dp(2), dp(5), dp(2), dp(5)
+        )
+        gemini.imageTintList = ColorStateList.valueOf(palette.onModifier)
+        add(gemini)
         for (a in listOf(GeminiAction.FIX, GeminiAction.REWRITE, GeminiAction.TO_ENGLISH, GeminiAction.REPLY)) {
-            toolbar.addView(pill(a.label) { listener.onAction(a) })
+            add(iconButton(a.icon, a.label) { listener.onAction(a) })
         }
-        addView(toolbarScroll)
+        add(iconButton(R.drawable.ic_add_photo_alternate, "Hỏi về một ảnh") { listener.onAddImage() })
+        add(iconButton(R.drawable.ic_settings, "Cài đặt viTek") { listener.onOpenSettings() })
+        toolbar.addView(undo, LayoutParams(WRAP_CONTENT, dp(48)))
+        addView(toolbar, LayoutParams(MATCH_PARENT, dp(48)))
+    }
 
-        val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(sourceScroll, LayoutParams(0, WRAP_CONTENT, 1f))
-        header.addView(pill("✕") { listener.onClose() }.apply { contentDescription = "Đóng Gemini" })
-        panel.addView(header)
-
-        GeminiAction.entries.forEach { a -> actionRow.addView(pill(a.label) { listener.onAction(a) }) }
-        panel.addView(actionScroll)
-
-        answerText.apply {
-            textSize = 15f
-            setTextColor(INK)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+    private fun buildPanel() {
+        val header = LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), 0, dp(4), 0)
         }
-        answerScroll.addView(answerText)
-        answerScroll.background = rounded(Color.WHITE)
-        panel.addView(answerScroll, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(6), dp(2), dp(6), dp(2)) })
+        header.addView(iconButton(R.drawable.ic_close, "Đóng Gemini") { listener.onClose() }, square(48))
+        header.addView(title, LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(4) })
+        header.addView(sourceScroll, LayoutParams(0, dp(48), 1f))
+        header.addView(newQuestion, square(48))
+        panel.addView(header, LayoutParams(MATCH_PARENT, dp(48)))
+        panel.addView(actionScroll, LayoutParams(MATCH_PARENT, dp(44)))
 
-        status.apply {
-            textSize = 13f
-            setTextColor(Color.parseColor("#475569"))
-            setPadding(dp(12), dp(4), dp(12), dp(4))
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        card.addView(progress, LayoutParams(MATCH_PARENT, dp(4)))
+        card.addView(answerScroll, LayoutParams(MATCH_PARENT, 0, 1f))
+        buttons.addView(copy, square(48))
+        buttons.addView(retry, square(48))
+        buttons.addView(View(context), LayoutParams(0, 1, 1f))
+        for (b in listOf(insert, insertFilled, use)) {
+            buttons.addView(b, LayoutParams(WRAP_CONTENT, dp(48)).apply { marginStart = dp(4) })
         }
-        panel.addView(status)
-        panel.addView(resultScroll)
+        card.addView(buttons, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        panel.addView(card, LayoutParams(MATCH_PARENT, 0, 1f).apply { setMargins(dp(8), dp(4), dp(8), dp(4)) })
+        notice.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        panel.addView(notice)
 
         prompt.apply {
-            hint = "Hỏi Gemini…"
-            textSize = 15f
-            setTextColor(INK)
-            setHintTextColor(Color.parseColor("#64748B"))
-            background = rounded(Color.WHITE)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            textSize = 16f
+            typeface = regular
+            setTextColor(palette.onKey)
+            setHintTextColor(palette.hint)
+            background = null
+            setPadding(dp(20), dp(12), dp(8), dp(12))
+            setOnClickListener { listener.onPromptTap() }
         }
-        promptRow.addView(prompt, LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(6), dp(4), dp(6), dp(6)) })
-        promptRow.addView(send)
-        panel.addView(promptRow)
+        promptBox.addView(prompt, LayoutParams(0, WRAP_CONTENT, 1f))
+        promptBox.addView(send, square(48).apply { gravity = Gravity.BOTTOM; marginEnd = dp(2) })
+        panel.addView(promptBox, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(8), dp(4), dp(8), dp(6)) })
 
-        setupText.apply {
-            textSize = 14f
-            setTextColor(INK)
-            setPadding(dp(12), dp(4), dp(12), dp(6))
-        }
         setup.addView(setupText)
         setup.addView(
-            pill("Mở cài đặt viTek", ACCENT, Color.WHITE) { listener.onOpenSettings() },
-            LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { setMargins(dp(12), 0, 0, dp(8)) }
+            button("Mở cài đặt", palette.primary, palette.onPrimary) { listener.onOpenSettings() },
+            LayoutParams(WRAP_CONTENT, dp(48))
         )
         panel.addView(setup)
         addView(panel)
-        render(PanelState())
     }
 
-    fun render(s: PanelState) {
+    /** [keysHeight] is the height the keys leave free when [PanelState.typing] is false. */
+    fun render(s: PanelState, keysHeight: Int) {
         busy = s.busy
-        toolbarScroll.show(!s.open)
+        val ready = s.setupMessage == null
+        toolbar.show(!s.open)
+        undo.show(s.canUndo)
         panel.show(s.open)
-        prompt.capturing = s.open && s.setupMessage == null
+        prompt.capturing = s.open && ready
         if (!s.open) return
 
-        val ready = s.setupMessage == null
-        val choosing = ready && !s.busy && !s.hasAnswer
+        // Reading mode fills the space of the keys, so the keyboard does not change height.
+        val height = when {
+            !ready || !s.hasResult -> WRAP_CONTENT
+            s.typing -> dp(COLLAPSED_DP + 132)
+            else -> keysHeight + dp(COLLAPSED_DP)
+        }
+        if (panel.layoutParams.height != height) {
+            panel.layoutParams = LayoutParams(MATCH_PARENT, height)
+        }
+
         setup.show(!ready)
         setupText.text = s.setupMessage.orEmpty()
-        promptRow.show(ready)
-        actionScroll.show(choosing)
+        title.show(!ready || s.hasResult)
+        sourceScroll.show(ready && !s.hasResult)
+        newQuestion.show(ready && s.hasResult)
+        actionScroll.show(ready)
+        promptBox.show(ready)
+        renderSources(s)
+        renderActions(s)
+        renderCard(s, ready)
 
+        // While a card without an answer is up, the card shows the status itself.
+        notice.show(ready && s.status != null && !s.busy && (!s.hasResult || s.hasAnswer))
+        notice.text = s.status.orEmpty()
+
+        prompt.hint = if (s.hasAnswer) "Bạn muốn chỉnh gì?" else "Hỏi Gemini"
+        send.setImageResource(if (s.busy) R.drawable.ic_stop else R.drawable.ic_arrow_upward)
+        send.contentDescription = if (s.busy) "Dừng" else "Gửi"
+    }
+
+    private fun renderSources(s: PanelState) {
         sourceRow.removeAllViews()
-        if (!choosing) {
-            sourceRow.addView(TextView(context).apply {
-                text = "✦ Gemini"
-                textSize = 15f
-                setTextColor(ACCENT)
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(dp(6), dp(6), dp(6), dp(6))
-            })
-        }
-        for (chip in if (choosing) s.sources else emptyList()) {
-            val view = pill(
-                if (chip.selected) "✓ ${chip.label}" else chip.label,
-                if (chip.selected) Color.parseColor("#BAE6FD") else Color.WHITE
-            ) { listener.onSource(chip.id) }
-            view.isSelected = chip.selected
+        for (c in s.sources) {
+            val view = chip(c.label, if (c.selected) R.drawable.ic_check else c.icon, c.selected, outlined = true) {
+                listener.onSource(c.id)
+            }
             sourceRow.addView(view)
         }
-
-        answerScroll.show(s.hasAnswer)
-        if (answerText.text.toString() != s.answer) answerText.text = s.answer
-        status.show(s.status != null)
-        status.text = s.status.orEmpty()
-
-        resultScroll.show(!s.busy && (s.hasAnswer || s.canRetry))
-        resultRow.removeAllViews()
-        if (s.hasAnswer) addAnswerButtons(s)
-        if (s.canRetry) resultRow.addView(pill("Thử lại") { listener.onRetry() })
-        if (s.hasAnswer) resultRow.addView(pill("Hỏi mới") { listener.onNewQuestion() })
-
-        prompt.hint = if (s.hasAnswer) "Chỉnh tiếp, ví dụ: ngắn hơn…" else "Hỏi Gemini…"
-        send.text = if (s.busy) "Dừng" else "Gửi"
     }
 
-    private fun addAnswerButtons(s: PanelState) {
-        if (s.canReplace) resultRow.addView(pill("Thay thế", ACCENT, Color.WHITE) { listener.onReplace() })
-        resultRow.addView(
-            if (s.canReplace) pill("Chèn") { listener.onInsert() }
-            else pill("Chèn", ACCENT, Color.WHITE) { listener.onInsert() }
-        )
-        resultRow.addView(pill("Sao chép") { listener.onCopy() })
+    private fun renderActions(s: PanelState) {
+        if (actionRow.childCount == 0 || actionRow.tag != s.action) {
+            actionRow.tag = s.action
+            actionRow.removeAllViews()
+            for (a in GeminiAction.entries) {
+                actionRow.addView(chip(a.label, a.icon, a == s.action, outlined = false) { listener.onAction(a) })
+            }
+        }
     }
+
+    private fun renderCard(s: PanelState, ready: Boolean) {
+        card.show(ready && s.hasResult)
+        progress.visibility = if (s.busy) VISIBLE else INVISIBLE
+        // With no answer yet, the card itself carries the progress or error message.
+        val shown = s.answer.ifEmpty { s.status.orEmpty() }
+        if (answer.text.toString() != shown) answer.text = shown
+        answer.setTextColor(if (s.hasAnswer) palette.onKey else palette.hint)
+        buttons.show(!s.busy)
+        copy.show(s.hasAnswer)
+        retry.show(s.canRetry)
+        insert.show(s.hasAnswer && s.canReplace)
+        insertFilled.show(s.hasAnswer && !s.canReplace)
+        use.show(s.canReplace)
+    }
+
+    // Material 3 building blocks
+
+    private fun dp(v: Int) = (v * density).toInt()
+
+    private fun square(size: Int) = LayoutParams(dp(size), dp(size))
 
     private fun View.show(visible: Boolean) {
         visibility = if (visible) View.VISIBLE else View.GONE
     }
 
-    private fun dp(v: Int) = (v * d).toInt()
+    private fun label(value: String, sp: Float, face: Typeface, color: Int) = TextView(context).apply {
+        text = value
+        textSize = sp
+        typeface = face
+        setTextColor(color)
+    }
 
-    private fun row() = LinearLayout(context).apply {
-        orientation = HORIZONTAL
+    private fun shape(color: Int, radiusDp: Float, stroke: Int? = null) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = radiusDp * density
+        if (stroke != null) setStroke(dp(1), stroke)
+    }
+
+    private fun ripple(content: Drawable?, ink: Int, radiusDp: Float = 20f) = RippleDrawable(
+        ColorStateList.valueOf(Color.argb(31, Color.red(ink), Color.green(ink), Color.blue(ink))),
+        content, shape(Color.WHITE, radiusDp)
+    )
+
+    private fun iconButton(icon: Int, description: String, onTap: () -> Unit) = ImageView(context).apply {
+        setImageResource(icon)
+        imageTintList = ColorStateList.valueOf(palette.hint)
+        scaleType = ImageView.ScaleType.CENTER
+        background = InsetDrawable(ripple(null, palette.onKey), dp(4))
+        contentDescription = description
+        tooltipText = description
+        setOnClickListener { onTap() }
+    }
+
+    /** 40dp tall pill inside a 48dp touch target. */
+    private fun button(value: String, fill: Int, ink: Int, onTap: () -> Unit) = label(value, 14f, medium, ink).apply {
+        gravity = Gravity.CENTER
+        background = InsetDrawable(ripple(shape(fill, 20f), ink), 0, dp(4), 0, dp(4))
+        setPadding(dp(20), 0, dp(20), 0)
+        maxLines = 1
+        setOnClickListener { onTap() }
+    }
+
+    private fun chip(value: String, icon: Int, selected: Boolean, outlined: Boolean, onTap: () -> Unit): TextView {
+        val ink = if (selected) palette.onModifier else palette.onKey
+        val fill = when {
+            selected -> palette.modifier
+            outlined -> Color.TRANSPARENT
+            else -> palette.key
+        }
+        return label(value, 14f, medium, ink).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            background = InsetDrawable(
+                ripple(shape(fill, 18f, palette.outlineVariant.takeIf { outlined && !selected }), ink, 18f),
+                0, dp(4), 0, dp(4)
+            )
+            val glyph = context.getDrawable(icon)!!.mutate()
+            glyph.setBounds(0, 0, dp(18), dp(18))
+            glyph.setTint(if (selected) palette.onModifier else palette.primary)
+            setCompoundDrawables(glyph, null, null, null)
+            compoundDrawablePadding = dp(8)
+            setPadding(dp(12), 0, dp(16), 0)
+            isSelected = selected
+            layoutParams = LayoutParams(WRAP_CONTENT, dp(44)).apply { marginEnd = dp(8) }
+            setOnClickListener { onTap() }
+        }
+    }
+
+    private fun chipRow() = LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(6), dp(3), dp(6), dp(3))
+        setPadding(dp(8), 0, dp(8), 0)
     }
 
     private fun scroller(content: View) = HorizontalScrollView(context).apply {
         isHorizontalScrollBarEnabled = false
+        isFillViewport = true
         addView(content)
     }
 
-    private fun rounded(color: Int) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = 10f * d
-    }
-
-    private fun pill(label: String, fill: Int = Color.WHITE, ink: Int = INK, onTap: () -> Unit) =
-        TextView(context).apply {
-            text = label
-            textSize = 14f
-            setTextColor(ink)
-            typeface = Typeface.create(Typeface.DEFAULT, if (ink == Color.WHITE) Typeface.BOLD else Typeface.NORMAL)
-            gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            background = rounded(fill)
-            minHeight = dp(36)
-            minWidth = dp(40)
-            setPadding(dp(12), dp(4), dp(12), dp(4))
-            layoutParams = LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6) }
-            isClickable = true
-            setOnClickListener { onTap() }
-        }
-
-    private class MaxHeightScrollView(context: Context, private val maxPx: Int) : ScrollView(context) {
-        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
-            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxPx, MeasureSpec.AT_MOST))
-    }
-
     private companion object {
-        val ACCENT = Color.parseColor("#0369A1")
-        val INK = Color.parseColor("#0F172A")
+        /** Header, style chips and a one-line prompt. */
+        const val COLLAPSED_DP = 154
     }
 }
