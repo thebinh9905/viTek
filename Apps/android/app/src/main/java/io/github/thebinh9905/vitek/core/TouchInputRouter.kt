@@ -21,9 +21,13 @@ class TouchInputRouter {
 
     fun pointerUp(pointerId: Int): String? = activeKeys.remove(pointerId)
 
+    fun keyOf(pointerId: Int): String? = activeKeys[pointerId]
+
     fun cancelAll() {
         activeKeys.clear()
     }
+
+    fun isDown(keyId: String): Boolean = activeKeys.isNotEmpty() && activeKeys.containsValue(keyId)
 
     fun currentHighlights(): Set<String> = activeKeys.values.toSet()
 }

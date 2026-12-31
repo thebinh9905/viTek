@@ -406,7 +406,7 @@ jobs:
       - name: Cross-compile Rust core for Android ABIs
         run: bash Apps/android/scripts/build_rust_android.sh
 
-      - name: Assemble Android release APK
+      - name: Assemble Android release APKs (offline and smart editions)
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -425,29 +425,35 @@ jobs:
             -PvitekVersionCode="$ANDROID_CODE" \
             --no-daemon
           mkdir -p dist
-          out_dir="Apps/android/app/build/outputs/apk/release"
-          if [[ -f "$out_dir/app-release.apk" ]]; then
-            apk="viTek-$VERSION-android.apk"
-            cp "$out_dir/app-release.apk" "dist/$apk"
-          elif [[ -f "$out_dir/app-release-unsigned.apk" ]]; then
-            apk="viTek-$VERSION-android-unsigned.apk"
-            cp "$out_dir/app-release-unsigned.apk" "dist/$apk"
-          else
-            echo "::error::Expected APK not found under $out_dir"
-            ls -la "$out_dir" || true
-            exit 1
-          fi
-          (cd dist && sha256sum "$apk" > "$apk.sha256")
-          echo "apk_path=dist/$apk" >> "$GITHUB_ENV"
-
-      - name: Verify APK native ABIs and zero INTERNET permission
-        run: |
-          contents="$(unzip -l "$apk_path")"
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            grep -q "lib/$abi/libvitek_core.so" <<< "$contents" || { echo "::error::Missing lib/$abi/libvitek_core.so"; exit 1; }
-            grep -q "lib/$abi/libvitek_jni.so" <<< "$contents" || { echo "::error::Missing lib/$abi/libvitek_jni.so"; exit 1; }
+          for edition in offline smart; do
+            out_dir="Apps/android/app/build/outputs/apk/$edition/release"
+            name="viTek-$VERSION-android"
+            if [[ "$edition" == smart ]]; then name="$name-smart"; fi
+            if [[ -f "$out_dir/app-$edition-release.apk" ]]; then
+              apk="$name.apk"
+              cp "$out_dir/app-$edition-release.apk" "dist/$apk"
+            elif [[ -f "$out_dir/app-$edition-release-unsigned.apk" ]]; then
+              apk="$name-unsigned.apk"
+              cp "$out_dir/app-$edition-release-unsigned.apk" "dist/$apk"
+            else
+              echo "::error::Expected APK not found under $out_dir"
+              ls -la "$out_dir" || true
+              exit 1
+            fi
+            (cd dist && sha256sum "$apk" > "$apk.sha256")
+            echo "${edition}_apk=dist/$apk" >> "$GITHUB_ENV"
           done
-          perms="$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$apk_path")"
+
+      - name: Verify APK native ABIs and zero INTERNET permission in the offline edition
+        run: |
+          for apk_path in "$offline_apk" "$smart_apk"; do
+            contents="$(unzip -l "$apk_path")"
+            for abi in arm64-v8a armeabi-v7a x86_64; do
+              grep -q "lib/$abi/libvitek_core.so" <<< "$contents" || { echo "::error::Missing lib/$abi/libvitek_core.so in $apk_path"; exit 1; }
+              grep -q "lib/$abi/libvitek_jni.so" <<< "$contents" || { echo "::error::Missing lib/$abi/libvitek_jni.so in $apk_path"; exit 1; }
+            done
+          done
+          perms="$("$ANDROID_HOME/build-tools/35.0.0/aapt2" dump permissions "$offline_apk")"
           echo "$perms"
           if grep -q "android.permission.INTERNET" <<< "$perms"; then
             echo "::error::Offline violation: android.permission.INTERNET found in APK!"

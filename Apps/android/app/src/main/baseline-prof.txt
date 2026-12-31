@@ -1,0 +1,7 @@
+# Compiled ahead of time when the app is installed, so the first keys typed do not run interpreted.
+HSPLio/github/thebinh9905/vitek/ime/**->**(**)**
+HSPLio/github/thebinh9905/vitek/core/**->**(**)**
+HSPLio/github/thebinh9905/vitek/smart/GeminiPanelView;->**(**)**
+HSPLio/github/thebinh9905/vitek/smart/GeminiKeyboard;->**(**)**
+Lio/github/thebinh9905/vitek/ime/**;
+Lio/github/thebinh9905/vitek/core/**;

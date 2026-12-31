@@ -53,5 +53,5 @@ Workflow `.github/workflows/release.yml` sẽ tự động:
 1. Build, ký số, notarize, staple và kiểm định macOS DMG + cập nhật `Casks/vitek.rb`.
 2. Build & đóng gói Linux `fcitx5-vitek` + `ibus-vitek` `.tar.gz`.
 3. Build, kiểm thử `viTekSettings --check-headless`, tuỳ chọn ký Authenticode và đóng gói Windows `viTek-<version>-win-x64.zip`.
-4. Cross-compile Rust & đóng gói Android 3-ABI APK (xác minh 0 quyền `INTERNET`).
+4. Cross-compile Rust & đóng gói Android 3-ABI APK cho hai bản `offline` và `smart` (xác minh bản `offline` có 0 quyền `INTERNET`).
 5. Xuất bản GitHub Release bất biến kèm `SHA256SUMS.txt` và đồng bộ `Casks/vitek.rb` về `main`.

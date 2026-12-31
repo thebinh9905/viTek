@@ -17,4 +17,5 @@ __pycache__/
 /Apps/android/.gradle/
 /Apps/android/local.properties
 /Apps/android/**/build/
+/Apps/android/**/.cxx/
 /Apps/android/app/src/main/jniLibs/

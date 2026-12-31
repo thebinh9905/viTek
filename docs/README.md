@@ -22,7 +22,7 @@
 |---|---|
 | Linux (`fcitx5-vitek`, Wayland / X11, Arch AUR & Nix) | [Apps/linux/fcitx5-vitek/README.md](../Apps/linux/fcitx5-vitek/README.md) |
 | Windows 10/11 (`vitek-tsf`, COM TSF UTF-16, `x64` / `ARM64`) | [Apps/windows/vitek-tsf/README.md](../Apps/windows/vitek-tsf/README.md) |
-| Android (`viTek Keyboard`, C11 JNI 16 KB aligned, 0 `INTERNET`) | [Apps/android/README.md](../Apps/android/README.md) |
+| Android (`viTek Keyboard`, C11 JNI 16 KB aligned; bản `offline` 0 `INTERNET`, bản `smart` có Gemini) | [Apps/android/README.md](../Apps/android/README.md) |
 | Bộ kiểm thử bàn phím iOS trên Simulator (`KeyboardLab`) | [Apps/iOS/KeyboardTests/README.md](../Apps/iOS/KeyboardTests/README.md) |
 
 ## Dự án, Bảo mật & Cộng đồng

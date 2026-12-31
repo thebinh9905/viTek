@@ -69,7 +69,7 @@ Sinh bằng `swift run vitek-spec --generate spec/test-vectors.json` — **1.111
 
 ### 2.3 Android (`Apps/android/` — MVP hoàn tất)
 - **Kiến trúc:** Cầu nối C11 JNI (`core-jni/vitek_jni.c`, `-Wall -Wextra -Werror`, `-Wl,-z,max-page-size=16384`) + `VitekCoreBridge.java` + ứng dụng Kotlin/Jetpack Compose M3 (`app/`) dùng lõi Rust `CoreRust/vitek-core`.
-- **Đã triển khai:** **0 quyền `INTERNET`**, không GMS/Firebase; `InputConnectionAdapter` (tắt học/gợi ý trên ô mật khẩu & `IME_FLAG_NO_PERSONALIZED_LEARNING`), `TouchInputRouter` đa chạm, `KeyPlaneView` (Canvas 120Hz + Split Layout Foldable/Tablet), `SuggestionStripView`, hỗ trợ bàn phím cứng Bluetooth/DeX, Compose M3 2 tab.
+- **Đã triển khai:** hai bản `offline` (**0 quyền `INTERNET`**) và `smart` (hỏi Gemini trên bàn phím, mặc định tắt), không GMS/Firebase; `InputConnectionAdapter` (tắt học/gợi ý trên ô mật khẩu & `IME_FLAG_NO_PERSONALIZED_LEARNING`), `TouchInputRouter` đa chạm, `KeyPlaneView` (Canvas 120Hz + Split Layout Foldable/Tablet), `SuggestionStripView`, hỗ trợ bàn phím cứng Bluetooth/DeX, Compose M3 2 tab.
 - **Đóng gói & CI:** `Apps/android/scripts/build_rust_android.sh`, công thức **F-Droid** tái lập (`Apps/android/fdroid/`), `scripts/verify_android_jni.sh` (**10/10 kịch bản JVM pass**), CI `android-jni`.
 - **Bước kế tiếp:** Build APK đa ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`), kiểm định cold-start `< 120 ms` / RAM PSS `< 25 MB` / 16 KB page trên máy Android 15+/16+ và máy gập thật.
 
@@ -99,4 +99,4 @@ Sinh bằng `swift run vitek-spec --generate spec/test-vectors.json` — **1.111
 | Lệch hành vi gõ giữa Swift và Rust | Cao | `generate_rust_data.py --check` + 1.057 vector `spec/test-vectors.json` làm cổng CI bắt buộc |
 | Lệch `surroundingText` trên Wayland / Chromium | Trung bình–Cao | Thiết kế adapter an toàn kiểu `DocumentSession`: rơi về preedit ngay khi mất readback, không đoán offset |
 | SmartScreen / Protected Mode chặn TSF DLL Windows | Cao | Ký số EV/Trusted Signing từ bản Beta; tách DLL COM nhẹ khỏi tiến trình UI WinUI 3 |
-| Rò rỉ mạng / chính sách F-Droid & Play Store | Trung bình | Cấm quyền `INTERNET`, không GMS/Firebase/analytics; kiểm tra nguồn gốc trong [SOURCES.md](../SOURCES.md) |
+| Rò rỉ mạng / chính sách F-Droid & Play Store | Trung bình | Cấm quyền `INTERNET` ở bản `offline` (chỉ `smart` có), không GMS/Firebase/analytics; kiểm tra nguồn gốc trong [SOURCES.md](../SOURCES.md) |

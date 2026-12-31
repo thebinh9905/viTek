@@ -20,4 +20,10 @@ fn main() {
         v = version
     );
     fs::write(dest, contents).expect("Failed to write version.rs");
+
+    // Without a soname, libvitek_jni.so records this library by its path on the build machine, and
+    // Android then cannot find it: the keyboard crashes as soon as it opens.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-cdylib-link-arg=-Wl,-soname,libvitek_core.so");
+    }
 }

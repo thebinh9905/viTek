@@ -6,8 +6,33 @@
 #include <stdlib.h>
 #include <string.h>
 
-static jclass find_string_class(JNIEnv *env) {
-    return (*env)->FindClass(env, "java/lang/String");
+/* Looked up once in JNI_OnLoad: these are needed several times for every key press. */
+static jclass g_string_class;
+static jmethodID g_string_ctor;
+static jmethodID g_string_get_bytes;
+static jstring g_utf8;
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    (void)reserved;
+    JNIEnv *env = NULL;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK) {
+        return JNI_ERR;
+    }
+    jclass cls = (*env)->FindClass(env, "java/lang/String");
+    jstring utf8 = (*env)->NewStringUTF(env, "UTF-8");
+    if (cls == NULL || utf8 == NULL) {
+        return JNI_ERR;
+    }
+    g_string_class = (jclass)(*env)->NewGlobalRef(env, cls);
+    g_utf8 = (jstring)(*env)->NewGlobalRef(env, utf8);
+    g_string_ctor = (*env)->GetMethodID(env, cls, "<init>", "([BLjava/lang/String;)V");
+    g_string_get_bytes = (*env)->GetMethodID(env, cls, "getBytes", "(Ljava/lang/String;)[B");
+    (*env)->DeleteLocalRef(env, utf8);
+    (*env)->DeleteLocalRef(env, cls);
+    if (g_string_class == NULL || g_utf8 == NULL || g_string_ctor == NULL || g_string_get_bytes == NULL) {
+        return JNI_ERR;
+    }
+    return JNI_VERSION_1_6;
 }
 
 static jstring make_jstring_utf8(JNIEnv *env, const char *utf8) {
@@ -35,13 +60,8 @@ static jstring make_jstring_utf8(JNIEnv *env, const char *utf8) {
         return NULL;
     }
     (*env)->SetByteArrayRegion(env, bytes, 0, (jsize)len, (const jbyte *)utf8);
-    jclass str_cls = find_string_class(env);
-    jmethodID ctor = (*env)->GetMethodID(env, str_cls, "<init>", "([BLjava/lang/String;)V");
-    jstring charset = (*env)->NewStringUTF(env, "UTF-8");
-    jstring res = (jstring)(*env)->NewObject(env, str_cls, ctor, bytes, charset);
-    (*env)->DeleteLocalRef(env, charset);
+    jstring res = (jstring)(*env)->NewObject(env, g_string_class, g_string_ctor, bytes, g_utf8);
     (*env)->DeleteLocalRef(env, bytes);
-    (*env)->DeleteLocalRef(env, str_cls);
     return res;
 }
 
@@ -49,12 +69,7 @@ static char *dup_jstring_utf8(JNIEnv *env, jstring jstr) {
     if (jstr == NULL) {
         return NULL;
     }
-    jclass str_cls = find_string_class(env);
-    jmethodID get_bytes = (*env)->GetMethodID(env, str_cls, "getBytes", "(Ljava/lang/String;)[B");
-    jstring charset = (*env)->NewStringUTF(env, "UTF-8");
-    jbyteArray bytes = (jbyteArray)(*env)->CallObjectMethod(env, jstr, get_bytes, charset);
-    (*env)->DeleteLocalRef(env, charset);
-    (*env)->DeleteLocalRef(env, str_cls);
+    jbyteArray bytes = (jbyteArray)(*env)->CallObjectMethod(env, jstr, g_string_get_bytes, g_utf8);
     if (bytes == NULL || (*env)->ExceptionCheck(env)) {
         return NULL;
     }
@@ -74,13 +89,8 @@ static jobjectArray pack_commands(JNIEnv *env, const VitekCommand *cmds, int32_t
     if (count < 0) {
         count = 0;
     }
-    jclass str_cls = find_string_class(env);
-    if (str_cls == NULL) {
-        return NULL;
-    }
-    jobjectArray arr = (*env)->NewObjectArray(env, (jsize)count, str_cls, NULL);
+    jobjectArray arr = (*env)->NewObjectArray(env, (jsize)count, g_string_class, NULL);
     if (arr == NULL) {
-        (*env)->DeleteLocalRef(env, str_cls);
         return NULL;
     }
     for (int32_t i = 0; i < count; ++i) {
@@ -120,7 +130,6 @@ static jobjectArray pack_commands(JNIEnv *env, const VitekCommand *cmds, int32_t
             (*env)->DeleteLocalRef(env, item);
         }
     }
-    (*env)->DeleteLocalRef(env, str_cls);
     return arr;
 }
 
@@ -442,18 +451,15 @@ static jobjectArray run_suggest(
     jint limit,
     bool complete_phrases
 ) {
-    jclass str_cls = find_string_class(env);
     if (limit <= 0) {
-        jobjectArray empty = (*env)->NewObjectArray(env, 0, str_cls, NULL);
-        (*env)->DeleteLocalRef(env, str_cls);
+        jobjectArray empty = (*env)->NewObjectArray(env, 0, g_string_class, NULL);
         return empty;
     }
     char *c_ctx = dup_jstring_utf8(env, context);
     char *c_pfx = dup_jstring_utf8(env, prefix);
     if (c_ctx == NULL) {
         free(c_pfx);
-        jobjectArray empty = (*env)->NewObjectArray(env, 0, str_cls, NULL);
-        (*env)->DeleteLocalRef(env, str_cls);
+        jobjectArray empty = (*env)->NewObjectArray(env, 0, g_string_class, NULL);
         return empty;
     }
     int32_t cap = limit > 32 ? 32 : (int32_t)limit;
@@ -472,7 +478,7 @@ static jobjectArray run_suggest(
     if (n < 0) n = 0;
     if (n > cap) n = cap;
 
-    jobjectArray arr = (*env)->NewObjectArray(env, (jsize)n, str_cls, NULL);
+    jobjectArray arr = (*env)->NewObjectArray(env, (jsize)n, g_string_class, NULL);
     for (int32_t i = 0; i < n; ++i) {
         const VitekCandidate *c = &cands[i];
         const char *text = c->text_utf8 != NULL ? c->text_utf8 : "";
@@ -490,7 +496,6 @@ static jobjectArray run_suggest(
             free(buf);
         }
     }
-    (*env)->DeleteLocalRef(env, str_cls);
     return arr;
 }
 
