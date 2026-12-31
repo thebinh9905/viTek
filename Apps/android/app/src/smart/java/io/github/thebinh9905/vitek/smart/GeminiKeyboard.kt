@@ -17,6 +17,7 @@ import io.github.thebinh9905.vitek.R
 import io.github.thebinh9905.vitek.ime.KeyboardPalette
 import io.github.thebinh9905.vitek.ui.MainActivity
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Performs one request on a worker thread. Replaced in tests. */
 fun interface GeminiTransport {
@@ -63,6 +64,7 @@ class GeminiKeyboard(
 
     private var view: GeminiPanelView? = null
     private var allowed = false
+    private var visible = false
     private var fieldKey: String? = null
     private var state = PanelState()
 
@@ -96,6 +98,8 @@ class GeminiKeyboard(
 
     override fun onStartInput(info: EditorInfo?, allowed: Boolean, restarting: Boolean) {
         this.allowed = allowed
+        visible = true
+        main.removeCallbacks(giveUp)
         val key = info?.let { "${it.packageName}/${it.fieldId}/${it.inputType}" }
         if (!allowed || (!restarting && key != fieldKey)) {
             undo = null
@@ -118,6 +122,18 @@ class GeminiKeyboard(
         }
     }
 
+    override fun onHidden() {
+        visible = false
+        // Leave time to glance at another app, but do not keep the radio on for an answer nobody reads.
+        if (call != null) main.postDelayed(giveUp, HIDDEN_LIMIT_MS)
+    }
+
+    private val giveUp = Runnable {
+        if (visible || call == null) return@Runnable
+        stopRequest()
+        endWithoutAnswer("Đã dừng vì bàn phím bị ẩn.")
+    }
+
     override fun onSubmit() = onSend()
 
     override fun onMoveCursor(delta: Int) {
@@ -125,6 +141,7 @@ class GeminiKeyboard(
     }
 
     override fun destroy() {
+        main.removeCallbacksAndMessages(null)
         stopRequest()
         worker.shutdown()
         view = null
@@ -345,8 +362,7 @@ class GeminiKeyboard(
         if (settings.route == GeminiRoute.APP) {
             return takeToGemini(next)
         }
-        val key = settings.apiKey
-        if (key == null) {
+        if (!settings.hasKey) {
             update { copy(setupMessage = setupMessage()) }
             return false
         }
@@ -355,13 +371,22 @@ class GeminiKeyboard(
         val current = GeminiCall()
         call = current
         val request = GeminiPrompt.build(next.instruction, next.material?.text, next.image, next.draft, next.refinement)
-        val transport = transportFor(key, settings.model)
         refresh()
         update { copy(busy = true, typing = false, action = next.action, answer = "", changes = emptyList(), status = "Gemini đang trả lời…", canReplace = false, canRetry = false) }
+        val answer = StringBuffer()
+        val drawPending = AtomicBoolean()
         worker.execute {
             val failure = try {
-                transport.stream(request, current) { piece ->
-                    onMain(current) { update { copy(answer = answer + piece) } }
+                val key = settings.apiKey ?: throw GeminiException("Không đọc được khóa đã lưu. Hãy nhập lại trong cài đặt viTek.")
+                transportFor(key, settings.model).stream(request, current) { piece ->
+                    answer.append(piece)
+                    // Pieces can arrive many times a second; draw them together.
+                    if (drawPending.compareAndSet(false, true)) {
+                        main.postDelayed({
+                            drawPending.set(false)
+                            if (visible && call === current) update { copy(answer = answer.toString()) }
+                        }, DRAW_EVERY_MS)
+                    }
                 }
                 null
             } catch (e: GeminiException) {
@@ -370,7 +395,7 @@ class GeminiKeyboard(
             onMain(current) {
                 call = null
                 if (failure == null) {
-                    showAnswer(next, state.answer.trim())
+                    showAnswer(next, answer.toString().trim())
                 } else {
                     endWithoutAnswer(failure)
                 }
@@ -483,7 +508,7 @@ class GeminiKeyboard(
 
     private fun setupMessage(): String? = when {
         !settings.enabled -> "Gemini đang tắt. Bật trong cài đặt viTek để dùng."
-        settings.route == GeminiRoute.KEY && settings.apiKey == null -> "Cần khóa Gemini API của bạn. Thêm khóa, hoặc chuyển sang dùng ứng dụng Gemini, trong cài đặt viTek."
+        settings.route == GeminiRoute.KEY && !settings.hasKey -> "Cần khóa Gemini API của bạn. Thêm khóa, hoặc chuyển sang dùng ứng dụng Gemini, trong cài đặt viTek."
         else -> null
     }
 
@@ -508,6 +533,8 @@ class GeminiKeyboard(
 
     private companion object {
         const val IMAGE = "IMAGE"
+        const val DRAW_EVERY_MS = 100L
+        const val HIDDEN_LIMIT_MS = 30_000L
         const val HAND_OFF_TTL_MS = 30 * 60_000L
     }
 }

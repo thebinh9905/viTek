@@ -103,7 +103,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
         stripView.visibility = if (showSuggestions) View.VISIBLE else View.GONE
         keyPlane = KeyPlaneView(this, palette, this)
         smart?.let { root.addView(it.createView(palette)) }
-        toneBar = ToneBarView(this, palette, idleRow(), ::pickTone).also(root::addView)
+        toneBar = ToneBarView(this, palette, ::openApp, ::onLiteral, ::pickTone).also(root::addView)
         root.addView(stripView)
         root.addView(keyPlane)
         return root
@@ -137,6 +137,8 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
         }
         directState.reset()
         clearSuggestions()
+        if (::keyPlane.isInitialized) keyPlane.cancelTouches()
+        smart?.onHidden()
         super.onFinishInputView(finishingInput)
     }
 
@@ -276,11 +278,8 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
         clearSuggestions()
     }
 
-    /** The Smart toolbar fills the row between words; without it the owl and common marks do. */
-    private fun idleRow() = if (smart != null) null else ToneBarView.Idle(
-        onOwl = { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
-        onMark = ::onLiteral
-    )
+    private fun openApp() =
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
     /** Sends the tone's Telex key, so the engine edits the word exactly as if it had been typed. */
     private fun pickTone(option: ToneOptions.Option) {
@@ -297,8 +296,9 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
             emptyList()
         }
         bar.render(options)
-        // Without a Smart toolbar the row stays reserved, so the keys do not jump while typing.
-        val reserved = smart == null && toneBarOn
+        // One row is always above the keys: the tones, the Smart toolbar, or common marks. This keeps the
+        // height steady and leaves room for the key preview.
+        val reserved = smart == null || incognitoOrSensitive
         bar.visibility = if (options.isNotEmpty() || reserved) View.VISIBLE else View.GONE
         smart?.setToolbarVisible(options.isEmpty())
     }
@@ -307,7 +307,7 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
         updateToneBar()
         val b = bridge ?: return
         if (!showSuggestions || incognitoOrSensitive || !b.isVietnamese) {
-            clearSuggestions()
+            clearCandidates()
             if (::stripView.isInitialized) {
                 stripView.visibility = View.GONE
             }
@@ -325,6 +325,10 @@ class VitekInputMethodService : InputMethodService(), KeyPlaneView.KeyListener, 
 
     private fun clearSuggestions() {
         updateToneBar()
+        clearCandidates()
+    }
+
+    private fun clearCandidates() {
         currentCandidates = emptyList()
         if (::stripView.isInitialized) {
             stripView.render(emptyList())

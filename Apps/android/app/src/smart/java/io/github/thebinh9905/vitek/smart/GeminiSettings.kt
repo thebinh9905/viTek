@@ -84,12 +84,15 @@ class GeminiSettings(context: Context, private val box: SecretBox = KeystoreSecr
 
     var route: GeminiRoute
         get() = GeminiRoute.entries.find { it.name == prefs.getString("route", null) }
-            ?: if (prefs.contains("api_key")) GeminiRoute.KEY else GeminiRoute.APP
+            ?: if (hasKey) GeminiRoute.KEY else GeminiRoute.APP
         set(value) = prefs.edit().putString("route", value.name).apply()
 
     var model: String
         get() = prefs.getString("model", null)?.takeIf { it in MODELS } ?: MODEL_FLASH
         set(value) = prefs.edit().putString("model", value).apply()
+
+    /** Cheap, unlike [apiKey], which asks Android Keystore to decrypt and must stay off the main thread. */
+    val hasKey: Boolean get() = prefs.contains("api_key")
 
     var apiKey: String?
         get() = prefs.getString("api_key", null)?.let(box::open)

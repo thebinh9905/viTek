@@ -19,6 +19,8 @@ interface SmartKeyboard {
 
     fun createView(palette: KeyboardPalette): View
     fun onStartInput(info: EditorInfo?, allowed: Boolean, restarting: Boolean)
+    /** The keyboard is no longer on screen. */
+    fun onHidden()
     fun onSubmit()
     fun onMoveCursor(delta: Int)
     fun destroy()

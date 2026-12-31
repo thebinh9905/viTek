@@ -2,17 +2,17 @@ package io.github.thebinh9905.vitek.ime
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.ColorFilter
 import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import android.widget.PopupWindow
-import android.widget.TextView
+import android.view.ViewGroup
 import io.github.thebinh9905.vitek.R
 import io.github.thebinh9905.vitek.core.TouchInputRouter
 import kotlin.math.abs
@@ -66,6 +66,17 @@ class KeyPlaneView(
     private var vietnamese = true
     private var enterAction = EnterAction.NEW_LINE
 
+    /** Colors of a kind of key, worked out once so that drawing allocates nothing. */
+    private inner class Look(val face: Int, val ink: Int) {
+        val facePressed = palette.pressed(face, ink)
+        val edge = palette.edge(face)
+    }
+
+    private val letterLook = Look(palette.key, palette.onKey)
+    private val modifierLook = Look(palette.modifier, palette.onModifier)
+    private val activeLook = Look(palette.primary, palette.onPrimary)
+    private val enterLook = Look(palette.accent, palette.onAccent)
+
     private var backspaceHeld = false
     private var spacePointer = -1
     private var spaceStartX = 0f
@@ -73,17 +84,7 @@ class KeyPlaneView(
     private var previewPointer = -1
     private var altArmed = false
 
-    private val previewLabel = TextView(context).apply {
-        gravity = Gravity.CENTER
-        typeface = palette.medium
-        setTextColor(palette.onKey)
-        background = KeycapDrawable(palette.card, palette.card, palette.edge(palette.card), density)
-    }
-    private val preview = PopupWindow(previewLabel).apply {
-        isTouchable = false
-        isClippingEnabled = false
-        animationStyle = 0
-    }
+    private val preview = PreviewDrawable()
 
     private val backspaceRepeat = object : Runnable {
         override fun run() {
@@ -96,29 +97,27 @@ class KeyPlaneView(
     private val showAlt = Runnable {
         val alt = keys.firstOrNull { it.spec.id == router.keyOf(previewPointer) }?.spec?.alt ?: return@Runnable
         altArmed = true
-        previewLabel.text = alt
-        previewLabel.setTextColor(palette.primary)
+        preview.show(alt, enterLook)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
     }
 
-    init {
-        setBackgroundColor(palette.board)
-    }
-
     fun setVietnamese(enabled: Boolean) {
+        if (vietnamese == enabled) return
         vietnamese = enabled
         invalidate()
     }
 
     fun setEnterAction(action: EnterAction) {
+        if (enterAction == action) return
         enterAction = action
         invalidate()
     }
 
     /** Back to plain letters, as a new field expects. */
     fun reset() {
+        if (shift != Shift.OFF) invalidate()
         shift = Shift.OFF
-        showPage(KeyLayout.Page.LETTERS)
+        if (page != KeyLayout.Page.LETTERS) showPage(KeyLayout.Page.LETTERS)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
@@ -174,19 +173,19 @@ class KeyPlaneView(
     }
 
     override fun onDraw(canvas: Canvas) {
-        val pressed = router.currentHighlights()
         for (k in keys) {
             val on = (k.spec.id == KeyIds.LANGUAGE && vietnamese) || (k.spec.id == KeyIds.SHIFT && shift != Shift.OFF)
-            val (container, content) = when {
-                k.spec.role == KeyRole.ENTER -> palette.accent to palette.onAccent
-                on -> palette.primary to palette.onPrimary
-                k.spec.role == KeyRole.MODIFIER -> palette.modifier to palette.onModifier
-                else -> palette.key to palette.onKey
+            val look = when {
+                k.spec.role == KeyRole.ENTER -> enterLook
+                on -> activeLook
+                k.spec.role == KeyRole.MODIFIER -> modifierLook
+                else -> letterLook
             }
-            val down = k.spec.id in pressed
+            val content = look.ink
+            val down = router.isDown(k.spec.id)
             val sink = Keycap.draw(
                 canvas, fill, k.left, k.top, k.right, k.bottom,
-                if (down) palette.pressed(container, content) else container, palette.edge(container), down, density
+                if (down) look.facePressed else look.face, look.edge, down, density
             )
             val cx = (k.left + k.right) / 2
             val cy = (k.top + k.bottom - Keycap.DEPTH_DP * density) / 2 + sink
@@ -231,6 +230,8 @@ class KeyPlaneView(
             MotionEvent.ACTION_MOVE -> {
                 val at = event.findPointerIndex(spacePointer)
                 if (at >= 0) dragSpace(event.getX(at))
+                // Moving a finger changes nothing on screen, so do not redraw for it.
+                return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> release(pointer)
             MotionEvent.ACTION_CANCEL -> cancelTouches()
@@ -281,7 +282,9 @@ class KeyPlaneView(
         }
     }
 
-    private fun cancelTouches() {
+    /** Drops every held key. Also called when the keyboard hides, so a held delete cannot keep running. */
+    fun cancelTouches() {
+        invalidate()
         stopDeleting()
         hidePreview()
         spacePointer = -1
@@ -297,24 +300,59 @@ class KeyPlaneView(
         hidePreview()
         previewPointer = pointer
         if (key.spec.alt != null) handler.postDelayed(showAlt, LONG_PRESS_MS)
-        if (windowToken == null) return
-        val w = (key.right - key.left + 12 * density).toInt()
-        val h = (56 * density).toInt()
-        previewLabel.text = labelOf(key.spec)
-        previewLabel.setTextColor(palette.onKey)
-        previewLabel.textSize = 28f
-        preview.width = w
-        preview.height = h
-        val origin = IntArray(2).also(::getLocationInWindow)
-        val x = origin[0] + ((key.left + key.right) / 2 - w / 2f).toInt().coerceIn(0, width - w)
-        preview.showAtLocation(this, Gravity.NO_GRAVITY, x, origin[1] + key.top.toInt() - h - (4 * density).toInt())
+        val board = parent as? ViewGroup ?: return
+        val half = (key.right - key.left) / 2 + 6 * density
+        val cx = left + ((key.left + key.right) / 2).coerceIn(half, width - half)
+        val bottom = top + key.top - 2 * density
+        preview.setBounds(
+            (cx - half).toInt(), (bottom - PREVIEW_DP * density).toInt().coerceAtLeast(0), (cx + half).toInt(), bottom.toInt()
+        )
+        preview.show(labelOf(key.spec), activeLook)
+        board.overlay.add(preview)
     }
 
     private fun hidePreview() {
         handler.removeCallbacks(showAlt)
         previewPointer = -1
         altArmed = false
-        if (preview.isShowing) preview.dismiss()
+        (parent as? ViewGroup)?.overlay?.remove(preview)
+    }
+
+    /**
+     * The enlarged character above a pressed key. It is drawn over the keyboard itself: a popup would
+     * make the system create and destroy a window for every letter typed.
+     */
+    private inner class PreviewDrawable : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            typeface = palette.medium
+            textSize = 28 * density
+        }
+        private var label = ""
+        private var look = activeLook
+
+        fun show(label: String, look: Look) {
+            this.label = label
+            this.look = look
+            invalidateSelf()
+        }
+
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            Keycap.draw(
+                canvas, paint, b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(),
+                look.face, look.edge, false, density
+            )
+            glyph.color = look.ink
+            canvas.drawText(label, b.exactCenterX(), b.exactCenterY() - (glyph.descent() + glyph.ascent()) / 2, glyph)
+        }
+
+        override fun setAlpha(alpha: Int) = Unit
+        override fun setColorFilter(filter: ColorFilter?) = Unit
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 
     override fun onDetachedFromWindow() {
@@ -352,6 +390,9 @@ class KeyPlaneView(
 
     private companion object {
         const val ROWS = 4
+
+        /** Fits in the row that is always above the keys. */
+        const val PREVIEW_DP = 50f
         const val PAD_TOP = 2f
         const val PAD_BOTTOM = 4f
         const val PAD_SIDE = 3f

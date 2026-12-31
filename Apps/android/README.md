@@ -48,3 +48,6 @@ chmod +x Apps/android/scripts/build_rust_android.sh
 Apps/android/scripts/build_rust_android.sh
 cd Apps/android && gradle assembleRelease
 ```
+
+## Thử trên máy ảo không có KVM
+Test JVM không tải thư viện native của APK, nên hãy mở bàn phím ít nhất một lần trên Android thật hoặc máy ảo trước khi phát hành. Máy chủ không có KVM vẫn chạy được ảnh `system-images;android-33;aosp_atd;x86_64` với `ANDROID_I_WANT_MY_TCG=yes` và `emulator -accel off -no-window` (khởi động khoảng 6 phút). Ảnh ATD tắt vẽ giao diện; bật lại bằng `adb root` và `adb shell setprop debug.hwui.drawing_enabled 1`.

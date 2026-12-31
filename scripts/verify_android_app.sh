@@ -35,4 +35,13 @@ if grep -q 'android.permission.INTERNET' <<< "$offline"; then
   exit 1
 fi
 grep -q 'android.permission.INTERNET' <<< "$smart" || { echo "ERROR: the smart edition needs INTERNET" >&2; exit 1; }
+# A path here means the library was linked by its location on this machine and cannot load on a phone.
+for edition in offline smart; do
+  for abi in arm64-v8a armeabi-v7a x86_64; do
+    if unzip -p "$APK_DIR/$edition/debug/app-$edition-debug.apk" "lib/$abi/libvitek_jni.so" | grep -aq '/libvitek_core.so'; then
+      echo "ERROR: $edition/$abi libvitek_jni.so links libvitek_core.so by path; rebuild with build_rust_android.sh" >&2
+      exit 1
+    fi
+  done
+done
 echo "Android app: both editions OK"

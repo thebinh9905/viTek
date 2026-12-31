@@ -6,6 +6,8 @@ import android.graphics.ImageDecoder
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -21,11 +23,17 @@ object SmartInbox {
     private const val TTL_MS = 10 * 60_000L
     private var item: Item? = null
     private var putAt = 0L
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Frees an image nobody collected, instead of holding it for as long as the keyboard runs. */
+    private val expire = Runnable { take() }
 
     @Synchronized
     fun put(value: Item) {
         item = value
         putAt = SystemClock.elapsedRealtime()
+        main.removeCallbacks(expire)
+        main.postDelayed(expire, TTL_MS)
     }
 
     @Synchronized

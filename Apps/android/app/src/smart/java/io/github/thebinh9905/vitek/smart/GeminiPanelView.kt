@@ -117,7 +117,7 @@ class GeminiPanelView(
     private val newQuestion = iconButton(R.drawable.ic_chat_add_on, "Hỏi mới") { listener.onNewQuestion() }
     private val actionRow = chipRow()
     private val actionScroll = scroller(actionRow)
-    private val tools = ScrollView(context).apply { addView(toolGrid()) }
+    private val tools = ScrollView(context)
     private val notice = label("", 13f, regular, palette.hint).apply { setPadding(dp(20), dp(2), dp(20), dp(6)) }
 
     private val card = LinearLayout(context).apply {
@@ -169,7 +169,6 @@ class GeminiPanelView(
 
     init {
         orientation = VERTICAL
-        setBackgroundColor(palette.board)
         buildToolbar()
         buildPanel()
         render(PanelState(), 0)
@@ -271,6 +270,7 @@ class GeminiPanelView(
         sourceScroll.show(ready && !s.hasResult)
         newQuestion.show(ready && s.hasResult)
         actionScroll.show(ready && !s.showsTools)
+        if (s.showsTools && tools.childCount == 0) tools.addView(toolGrid())
         tools.show(s.showsTools)
         promptBox.show(ready)
         renderSources(s)
@@ -287,6 +287,8 @@ class GeminiPanelView(
     }
 
     private fun renderSources(s: PanelState) {
+        if (sourceRow.tag == s.sources) return
+        sourceRow.tag = s.sources
         sourceRow.removeAllViews()
         for (c in s.sources) {
             val view = chip(c.label, if (c.selected) R.drawable.ic_check else c.icon, c.selected, outlined = true) {

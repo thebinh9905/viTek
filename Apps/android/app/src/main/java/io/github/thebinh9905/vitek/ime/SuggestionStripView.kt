@@ -22,13 +22,13 @@ class SuggestionStripView(
     init {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        setBackgroundColor(palette.board)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
         super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec((44 * density).toInt(), MeasureSpec.EXACTLY))
 
     fun render(candidates: List<VitekCoreBridge.Candidate>) {
+        if (candidates.isEmpty() && childCount == 0) return
         removeAllViews()
         candidates.take(3).forEachIndexed { index, candidate ->
             if (index > 0) {

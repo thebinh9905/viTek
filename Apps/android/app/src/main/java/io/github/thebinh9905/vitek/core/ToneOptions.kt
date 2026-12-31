@@ -7,8 +7,18 @@ class ToneOptions : AutoCloseable {
 
     // A separate session, so trying tones never touches what the user is composing.
     private val scratch = VitekCoreBridge()
+    private var lastWord = ""
+    private var lastOptions = emptyList<Option>()
 
     fun of(word: String): List<Option> {
+        if (word != lastWord) {
+            lastOptions = work(word)
+            lastWord = word
+        }
+        return lastOptions
+    }
+
+    private fun work(word: String): List<Option> {
         if (word.isEmpty() || word.length > 7 || word.none { it.isLetter() && it !in CONSONANTS }) return emptyList()
         val plain = apply(word, REMOVE) ?: word
         val options = TONES.mapNotNull { key -> apply(plain, key)?.let { Option(it, key, it == word) } }

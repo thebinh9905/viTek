@@ -15,6 +15,7 @@ import android.os.PersistableBundle
 import android.text.Editable
 import android.text.InputType
 import android.text.Selection
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.BaseInputConnection
@@ -43,6 +44,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -452,6 +454,82 @@ class GeminiKeyboardTest {
         val after = "Tôi đi học rồi nhé"
         assertEquals(listOf("Tôi", "rồi"), WordDiff.changed("Toi đi học nhé", after).map { after.substring(it) })
         assertTrue(WordDiff.changed("a b", "a b").isEmpty())
+    }
+
+    private fun layOut(): KeyPlaneView {
+        root.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+        return visible().first { it is KeyPlaneView } as KeyPlaneView
+    }
+
+    private fun touch(keys: View, action: Int, xDp: Float, yDp: Float) {
+        val density = service.resources.displayMetrics.density
+        keys.dispatchTouchEvent(MotionEvent.obtain(0, 0, action, xDp * density, yDp * density, 0))
+    }
+
+    @Test
+    fun hidingTheKeyboardStopsAHeldDelete() {
+        field.set("một hai ba bốn")
+        val keys = layOut()
+        touch(keys, MotionEvent.ACTION_DOWN, 395f, 145f)
+        shadowOf(Looper.getMainLooper()).idleFor(600, TimeUnit.MILLISECONDS)
+        assertTrue(field.text.length < "một hai ba bố".length)
+        service.onFinishInputView(false)
+        val left = field.text
+        shadowOf(Looper.getMainLooper()).idleFor(5, TimeUnit.SECONDS)
+        assertEquals(left, field.text)
+    }
+
+    @Test
+    fun aRestingFingerDoesNotRedrawTheKeys() {
+        val keys = layOut()
+        touch(keys, MotionEvent.ACTION_DOWN, 60f, 30f)
+        shadowOf(keys).clearWasInvalidated()
+        repeat(20) { touch(keys, MotionEvent.ACTION_MOVE, 60f + it / 10f, 30f) }
+        assertFalse(shadowOf(keys).wasInvalidated())
+        touch(keys, MotionEvent.ACTION_UP, 62f, 30f)
+        assertTrue(shadowOf(keys).wasInvalidated())
+        assertEquals("ư", field.text)
+    }
+
+    @Test
+    fun toneBarKeepsItsViewsWhileTyping() {
+        type("ma")
+        val before = visible().filter { it.name in listOf("ma", "má") }
+        assertEquals(2, before.size)
+        type("n")
+        assertEquals(before, visible().filter { it.name in listOf("man", "mán") })
+    }
+
+    @Test
+    fun aRequestStopsSoonAfterTheKeyboardIsHidden() {
+        val release = CountDownLatch(1)
+        reply = { _, out -> out("một phần"); release.await(5, TimeUnit.SECONDS); out(" còn lại") }
+        field.set("abc")
+        tapTool("Viết lại")
+        sent()
+        service.onFinishInputView(false)
+        shadowOf(Looper.getMainLooper()).idleFor(29, TimeUnit.SECONDS)
+        assertFalse(shows("bị ẩn"))
+        shadowOf(Looper.getMainLooper()).idleFor(2, TimeUnit.SECONDS)
+        release.countDown()
+        start()
+        assertTrue(shows("bị ẩn"))
+        assertTrue(shows("Thử lại"))
+    }
+
+    @Test
+    fun aRequestSurvivesAShortGlanceAway() {
+        val release = CountDownLatch(1)
+        reply = { _, out -> release.await(5, TimeUnit.SECONDS); out("Xong") }
+        field.set("abc")
+        tapTool("Viết lại")
+        sent()
+        service.onFinishInputView(false)
+        shadowOf(Looper.getMainLooper()).idleFor(10, TimeUnit.SECONDS)
+        start()
+        release.countDown()
+        await { shows("Xong") }
     }
 
     @Test

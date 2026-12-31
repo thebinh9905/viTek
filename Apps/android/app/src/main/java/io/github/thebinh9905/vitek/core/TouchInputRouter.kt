@@ -27,5 +27,7 @@ class TouchInputRouter {
         activeKeys.clear()
     }
 
+    fun isDown(keyId: String): Boolean = activeKeys.isNotEmpty() && activeKeys.containsValue(keyId)
+
     fun currentHighlights(): Set<String> = activeKeys.values.toSet()
 }

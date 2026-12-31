@@ -54,7 +54,7 @@ internal fun GeminiSettingsSection() {
     var enabled by remember { mutableStateOf(settings.enabled) }
     var model by remember { mutableStateOf(settings.model) }
     var route by remember { mutableStateOf(settings.route) }
-    var hasKey by remember { mutableStateOf(settings.apiKey != null) }
+    var hasKey by remember { mutableStateOf(settings.hasKey) }
     var typedKey by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
     var checking by remember { mutableStateOf(false) }
